@@ -1,0 +1,76 @@
+#pragma once
+
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace flowsentinel::core {
+
+struct CaptureConfig {
+    std::string interface;
+    int snaplen = 65535;
+    bool promiscuous = false;
+    std::string bpf_filter;
+    int read_timeout_ms = 100;
+};
+
+struct LoggingConfig {
+    std::string level = "info";
+    std::string file = "logs/flowsentinel.log";
+    bool syslog = true;
+};
+
+struct DetectorConfig {
+    bool enabled = true;
+    int threshold_pps = 0;
+    int window_seconds = 0;
+};
+
+struct TrafficAnomalyConfig {
+    bool enabled = true;
+    int packet_drop_threshold = 0;
+    int packet_error_threshold = 0;
+    double traffic_spike_multiplier = 0.0;
+    int conn_failure_threshold = 0;
+    int window_seconds = 0;
+};
+
+struct DetectionConfig {
+    DetectorConfig icmp_flood;
+    DetectorConfig syn_flood;
+    DetectorConfig udp_flood;
+    DetectorConfig sctp_flood;
+    TrafficAnomalyConfig traffic_anomaly;
+};
+
+struct MitigationConfig {
+    std::string nft_table = "flowsentinel";
+    std::string nft_set = "blacklist_v4";
+    int block_duration_seconds = 300;
+    std::vector<std::string> whitelist;
+};
+
+struct AlertingConfig {
+    std::string json_output = "logs/alerts.jsonl";
+    std::string syslog_facility = "local0";
+};
+
+struct Config {
+    CaptureConfig capture;
+    LoggingConfig logging;
+    DetectionConfig detection;
+    MitigationConfig mitigation;
+    AlertingConfig alerting;
+};
+
+class ConfigError : public std::runtime_error {
+  public:
+    using std::runtime_error::runtime_error;
+};
+
+// Load and validate a FlowSentinel config from a JSON file.
+// Throws ConfigError on any parse, structural, or value-range failure.
+Config load_config(const std::filesystem::path& path);
+
+}  // namespace flowsentinel::core

@@ -1,0 +1,177 @@
+#include "flowsentinel/core/config_manager.hpp"
+
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <set>
+#include <string>
+
+namespace flowsentinel::core {
+
+namespace {
+
+using json = nlohmann::json;
+
+void require_object(const json& j, const std::string& name) {
+    if (!j.is_object()) {
+        throw ConfigError("'" + name + "' must be a JSON object");
+    }
+}
+
+void reject_unknown_keys(const json& j, const std::set<std::string>& allowed,
+                         const std::string& section) {
+    for (auto it = j.begin(); it != j.end(); ++it) {
+        if (allowed.find(it.key()) == allowed.end()) {
+            throw ConfigError("unknown key '" + it.key() + "' in '" + section + "'");
+        }
+    }
+}
+
+void check_positive(int value, const std::string& key) {
+    if (value <= 0) {
+        throw ConfigError("'" + key + "' must be > 0 (got " + std::to_string(value) + ")");
+    }
+}
+
+CaptureConfig parse_capture(const json& j) {
+    require_object(j, "capture");
+    reject_unknown_keys(j, {"interface", "snaplen", "promiscuous", "bpf_filter", "read_timeout_ms"},
+                        "capture");
+    CaptureConfig c;
+    c.interface = j.at("interface").get<std::string>();
+    if (c.interface.empty()) {
+        throw ConfigError("'capture.interface' must be non-empty");
+    }
+    c.snaplen = j.value("snaplen", c.snaplen);
+    c.promiscuous = j.value("promiscuous", c.promiscuous);
+    c.bpf_filter = j.value("bpf_filter", c.bpf_filter);
+    c.read_timeout_ms = j.value("read_timeout_ms", c.read_timeout_ms);
+    check_positive(c.snaplen, "capture.snaplen");
+    check_positive(c.read_timeout_ms, "capture.read_timeout_ms");
+    return c;
+}
+
+LoggingConfig parse_logging(const json& j) {
+    require_object(j, "logging");
+    reject_unknown_keys(j, {"level", "file", "syslog"}, "logging");
+    LoggingConfig l;
+    l.level = j.value("level", l.level);
+    l.file = j.value("file", l.file);
+    l.syslog = j.value("syslog", l.syslog);
+    static const std::set<std::string> valid_levels{"trace", "debug", "info", "warn", "error"};
+    if (valid_levels.find(l.level) == valid_levels.end()) {
+        throw ConfigError("'logging.level' must be one of trace|debug|info|warn|error");
+    }
+    return l;
+}
+
+DetectorConfig parse_detector(const json& j, const std::string& name) {
+    require_object(j, name);
+    reject_unknown_keys(j, {"enabled", "threshold_pps", "window_seconds"}, name);
+    DetectorConfig d;
+    d.enabled = j.value("enabled", d.enabled);
+    d.threshold_pps = j.value("threshold_pps", d.threshold_pps);
+    d.window_seconds = j.value("window_seconds", d.window_seconds);
+    if (d.enabled) {
+        check_positive(d.threshold_pps, name + ".threshold_pps");
+        check_positive(d.window_seconds, name + ".window_seconds");
+    }
+    return d;
+}
+
+TrafficAnomalyConfig parse_traffic_anomaly(const json& j) {
+    require_object(j, "detection.traffic_anomaly");
+    reject_unknown_keys(j,
+                        {"enabled", "packet_drop_threshold", "packet_error_threshold",
+                         "traffic_spike_multiplier", "conn_failure_threshold", "window_seconds"},
+                        "detection.traffic_anomaly");
+    TrafficAnomalyConfig t;
+    t.enabled = j.value("enabled", t.enabled);
+    t.packet_drop_threshold = j.value("packet_drop_threshold", t.packet_drop_threshold);
+    t.packet_error_threshold = j.value("packet_error_threshold", t.packet_error_threshold);
+    t.traffic_spike_multiplier = j.value("traffic_spike_multiplier", t.traffic_spike_multiplier);
+    t.conn_failure_threshold = j.value("conn_failure_threshold", t.conn_failure_threshold);
+    t.window_seconds = j.value("window_seconds", t.window_seconds);
+    if (t.enabled) {
+        check_positive(t.packet_drop_threshold, "detection.traffic_anomaly.packet_drop_threshold");
+        check_positive(t.packet_error_threshold,
+                       "detection.traffic_anomaly.packet_error_threshold");
+        check_positive(t.conn_failure_threshold,
+                       "detection.traffic_anomaly.conn_failure_threshold");
+        check_positive(t.window_seconds, "detection.traffic_anomaly.window_seconds");
+        if (t.traffic_spike_multiplier <= 0.0) {
+            throw ConfigError("'detection.traffic_anomaly.traffic_spike_multiplier' must be > 0");
+        }
+    }
+    return t;
+}
+
+DetectionConfig parse_detection(const json& j) {
+    require_object(j, "detection");
+    reject_unknown_keys(
+        j, {"icmp_flood", "syn_flood", "udp_flood", "sctp_flood", "traffic_anomaly"}, "detection");
+    DetectionConfig d;
+    d.icmp_flood = parse_detector(j.at("icmp_flood"), "detection.icmp_flood");
+    d.syn_flood = parse_detector(j.at("syn_flood"), "detection.syn_flood");
+    d.udp_flood = parse_detector(j.at("udp_flood"), "detection.udp_flood");
+    d.sctp_flood = parse_detector(j.at("sctp_flood"), "detection.sctp_flood");
+    d.traffic_anomaly = parse_traffic_anomaly(j.at("traffic_anomaly"));
+    return d;
+}
+
+MitigationConfig parse_mitigation(const json& j) {
+    require_object(j, "mitigation");
+    reject_unknown_keys(j, {"nft_table", "nft_set", "block_duration_seconds", "whitelist"},
+                        "mitigation");
+    MitigationConfig m;
+    m.nft_table = j.value("nft_table", m.nft_table);
+    m.nft_set = j.value("nft_set", m.nft_set);
+    m.block_duration_seconds = j.value("block_duration_seconds", m.block_duration_seconds);
+    m.whitelist = j.value("whitelist", std::vector<std::string>{});
+    check_positive(m.block_duration_seconds, "mitigation.block_duration_seconds");
+    return m;
+}
+
+AlertingConfig parse_alerting(const json& j) {
+    require_object(j, "alerting");
+    reject_unknown_keys(j, {"json_output", "syslog_facility"}, "alerting");
+    AlertingConfig a;
+    a.json_output = j.value("json_output", a.json_output);
+    a.syslog_facility = j.value("syslog_facility", a.syslog_facility);
+    return a;
+}
+
+}  // namespace
+
+Config load_config(const std::filesystem::path& path) {
+    std::ifstream stream(path);
+    if (!stream.is_open()) {
+        throw ConfigError("could not open config file: " + path.string());
+    }
+
+    json root;
+    try {
+        stream >> root;
+    } catch (const json::parse_error& e) {
+        throw ConfigError(std::string("JSON parse error: ") + e.what());
+    }
+
+    require_object(root, "<root>");
+    reject_unknown_keys(root, {"capture", "logging", "detection", "mitigation", "alerting"},
+                        "<root>");
+
+    Config cfg;
+    try {
+        cfg.capture = parse_capture(root.at("capture"));
+        cfg.logging = parse_logging(root.at("logging"));
+        cfg.detection = parse_detection(root.at("detection"));
+        cfg.mitigation = parse_mitigation(root.at("mitigation"));
+        cfg.alerting = parse_alerting(root.at("alerting"));
+    } catch (const json::out_of_range& e) {
+        throw ConfigError(std::string("missing required key: ") + e.what());
+    } catch (const json::type_error& e) {
+        throw ConfigError(std::string("type error: ") + e.what());
+    }
+    return cfg;
+}
+
+}  // namespace flowsentinel::core

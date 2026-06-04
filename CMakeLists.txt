@@ -41,13 +41,23 @@ find_package(nlohmann_json REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PCAP REQUIRED IMPORTED_TARGET libpcap)
 
-add_executable(flowsentinel src/main.cpp)
-target_include_directories(flowsentinel PRIVATE ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(flowsentinel
+add_library(flowsentinel_core STATIC
+    src/core/config_manager.cpp
+)
+target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(flowsentinel_core
+    PUBLIC
+        nlohmann_json::nlohmann_json
     PRIVATE
         spdlog::spdlog
-        nlohmann_json::nlohmann_json
         PkgConfig::PCAP
+)
+
+add_executable(flowsentinel src/main.cpp)
+target_link_libraries(flowsentinel
+    PRIVATE
+        flowsentinel_core
+        spdlog::spdlog
 )
 
 enable_testing()

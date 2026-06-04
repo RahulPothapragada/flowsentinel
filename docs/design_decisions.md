@@ -4,6 +4,12 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-006: Config loader as a free function returning a value, not a class
+
+- **Decision**: `load_config(path) -> Config` is a free function that returns a fully-populated `Config` value. No `ConfigManager` class, no singleton, no internal state.
+- **Why**: Loading is a pure transformation: file in, struct out. A class would add no behavior beyond what a function provides, and would tempt future code to grow a global accessor. Returning a value forces callers to be explicit about ownership and makes the loader trivially unit-testable.
+- **Reconsider when**: We add live config reload (SIGHUP, file watcher). At that point a class with internal mutable state and a refresh path earns its keep.
+
 ## DD-005: Strict CMake warnings + sanitizers in Debug
 
 - **Decision**: Build with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wnon-virtual-dtor -Wold-style-cast -Wcast-align -Woverloaded-virtual -Wnull-dereference -Wdouble-promotion -Wformat=2 -Werror`. Debug builds additionally enable AddressSanitizer and UndefinedBehaviorSanitizer.

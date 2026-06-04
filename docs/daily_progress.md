@@ -12,6 +12,14 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-04 — Day 3 (Week 1, afternoon)
+- Implemented `core/config_manager`: typed `Config` struct hierarchy mirroring `flowsentinel.json.example`; `load_config(path)` free function throwing `ConfigError` on parse/structure/range failures.
+- Validation: rejects unknown top-level keys, unknown per-section keys, missing required `capture.interface`, invalid `logging.level`, negative thresholds (only when the relevant detector is enabled).
+- Refactored `CMakeLists.txt` to introduce `flowsentinel_core` static library so main exe and tests link against the same artifact.
+- 7 new GoogleTest cases (8 total now): valid load, missing required key, bad type, unknown top-level key, negative threshold, missing file, malformed JSON. All passing.
+- ADR DD-006 added (free function over class).
+- **Next**: `core/logger` — spdlog wrapper that consumes `LoggingConfig` and configures sinks (stdout + file + syslog) once at startup.
+
 ## 2026-06-04 — Day 3 (Week 1)
 - Set up Docker-based Ubuntu 24.04 dev environment (libpcap, nftables, spdlog, nlohmann_json, gtest, clang tooling).
 - Wrote production `CMakeLists.txt` (C++17, strict warnings as errors, ASan/UBSan in Debug).

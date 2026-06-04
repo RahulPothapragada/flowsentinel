@@ -7,3 +7,11 @@ target_link_libraries(test_smoke
         GTest::gtest_main
 )
 gtest_discover_tests(test_smoke)
+
+add_executable(test_config_manager test_config_manager.cpp)
+target_link_libraries(test_config_manager
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_config_manager)
