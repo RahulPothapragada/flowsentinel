@@ -63,6 +63,21 @@ struct PacketInfo {
     bool sctp_has_init = false;
 };
 
+// What a detector produces when a threshold is exceeded. Trivially
+// copyable so it can travel through a future ring buffer / SPSC queue
+// from detection to alert_manager (DD-008 escape hatch).
+//
+// v1 is deliberately minimal; severity, action, and block_duration are
+// added when action/alert_manager and action/nftables_controller land.
+struct Alert {
+    Timestamp timestamp;
+    IpV4Addr source_ip = 0;
+    IpV4Addr dest_ip = 0;
+    std::uint32_t observed_rate_pps = 0;
+    std::uint32_t threshold_pps = 0;
+    Protocol detector_protocol = Protocol::kUnknown;
+};
+
 // Returns a static, allocation-free string for the protocol.
 // Hot-path safe.
 constexpr std::string_view to_string(Protocol p) noexcept {

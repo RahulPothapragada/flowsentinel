@@ -4,6 +4,15 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-014: First detector — virtual interface, per-source SlidingWindow, edge-triggered alerts, bounded map (refuse-new policy for v1)
+
+- **Decision**: `detection::Detector` is a single-method virtual interface (`std::optional<Alert> on_packet(PacketInfo) noexcept`). `IcmpFloodDetector` implements it by holding a `std::unordered_map<IpV4Addr, SourceState>` where `SourceState` is a `{SlidingWindow, bool is_alerting}` pair. Alerts are **edge-triggered**: emit once when the rate first crosses up through threshold, suppress while sustained above, re-arm when the rate drops below.
+- **Why edge-triggered**: a sustained flood at 1000 pps over a 100 pps threshold would otherwise produce one alert per packet (900+ alerts per second per source). Operators ignore noisy detectors. Real-world IDS / IPS systems are edge-triggered for exactly this reason. The cost is one extra bool per source.
+- **Why per-source `SlidingWindow`**: a single global rate counter would let one chatty source mask another quiet one and vice-versa. The whole point of source-based mitigation is to distinguish good sources from bad. We pay one SlidingWindow per source (≈170 B); at the cap of 10K sources that's ≈1.7 MB — acceptable.
+- **Why `std::unordered_map` with a hard cap + refuse-new (v1), not full LRU eviction**: full LRU on the hot path requires either a doubly-linked list (extra allocations per source) or a custom open-addressing structure. For a v1 detector that is correct and passes tests, the simpler "cap and refuse new sources, expose `untracked_count` as a counter" suffices. An attacker spraying ≥10K unique sources hits the cap; the operator sees the counter rising in metrics and either raises the cap or accepts the bound. The full LRU upgrade is its own future change.
+- **Allocation profile**: lookups are alloc-free hash probes. Inserts happen once per new source until the cap is reached, then never again. Non-ICMP packets short-circuit before any allocation. Steady-state hot path is alloc-free, matching DD-008.
+- **Why a *minimal* `Alert` struct in `core/types.hpp` rather than something fuller**: the v1 Alert carries only what this PR's logger needs (timestamp, src/dst IP, observed rate, threshold, detector protocol). Severity / action / block_duration_seconds will be added when `action/alert_manager` lands — when we'll know exactly what shape JSON the alert needs.
+
 ## DD-013: Protocol decoder — std::optional return, per-protocol header files, manual byte reads
 
 - **Decision**: `decoder::decode(ts, data, cap_len) -> std::optional<PacketInfo>` is a single free function in `src/decoder/protocol_decoder.cpp` that dispatches to small per-protocol inline parsers (`ip_header.hpp`, `tcp_header.hpp`, `udp_header.hpp`, `icmp_header.hpp`, `sctp_header.hpp`). Each parser is `noexcept` and bounds-checks against an `available` length before any read. A shared `detail::read_u16_be / read_u32_be` lives in `byteorder.hpp` and is the single endian conversion path.

@@ -56,6 +56,14 @@ target_link_libraries(test_decoder
 )
 gtest_discover_tests(test_decoder)
 
+add_executable(test_icmp_flood test_icmp_flood.cpp)
+target_link_libraries(test_icmp_flood
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_icmp_flood)
+
 # --- System / acceptance test ---
 # Builds a helper that synthesises a pcap, then a shell script runs the
 # real flowsentinel binary against it and asserts on log output. This is
@@ -66,6 +74,13 @@ target_link_libraries(make_test_pcap PRIVATE PkgConfig::PCAP)
 add_test(
     NAME SystemSmoke
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/smoke.sh
+            $<TARGET_FILE:flowsentinel>
+            $<TARGET_FILE:make_test_pcap>
+)
+
+add_test(
+    NAME SystemIcmpFlood
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/icmp_flood.sh
             $<TARGET_FILE:flowsentinel>
             $<TARGET_FILE:make_test_pcap>
 )

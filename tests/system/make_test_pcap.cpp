@@ -1,7 +1,10 @@
 // Tiny helper for system tests. Writes N copies of a fixed
-// Ethernet+IPv4+ICMP-echo packet to a pcap file at one-second spacing.
+// Ethernet+IPv4+ICMP-echo packet to a pcap file.
 //
-// Usage: make_test_pcap <output_path> <count>
+// Usage: make_test_pcap <output_path> <count> [stride_us]
+//   stride_us — microseconds between consecutive packets.
+//   Default: 1_000_000 (one packet per second, low-rate baseline).
+//   For flood tests, pass a small value: 1000 = 1ms = 1000 pps.
 
 #include <pcap/pcap.h>
 
@@ -35,8 +38,8 @@ std::vector<std::uint8_t> make_icmp_echo() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::fprintf(stderr, "Usage: %s <output_path> <count>\n", argv[0]);
+    if (argc != 3 && argc != 4) {
+        std::fprintf(stderr, "Usage: %s <output_path> <count> [stride_us]\n", argv[0]);
         return 2;
     }
     const char* path = argv[1];
@@ -44,6 +47,14 @@ int main(int argc, char** argv) {
     if (count < 0) {
         std::fprintf(stderr, "count must be >= 0\n");
         return 2;
+    }
+    long stride_us = 1000000;  // default: 1s apart
+    if (argc == 4) {
+        stride_us = std::atol(argv[3]);
+        if (stride_us <= 0) {
+            std::fprintf(stderr, "stride_us must be > 0\n");
+            return 2;
+        }
     }
 
     pcap_t* dead = pcap_open_dead(DLT_EN10MB, 65535);
@@ -61,8 +72,9 @@ int main(int argc, char** argv) {
     const auto packet = make_icmp_echo();
     for (int i = 0; i < count; ++i) {
         struct pcap_pkthdr hdr {};
-        hdr.ts.tv_sec = static_cast<time_t>(i);
-        hdr.ts.tv_usec = 0;
+        const long us_offset = static_cast<long>(i) * stride_us;
+        hdr.ts.tv_sec = static_cast<time_t>(us_offset / 1000000);
+        hdr.ts.tv_usec = static_cast<suseconds_t>(us_offset % 1000000);
         hdr.caplen = static_cast<bpf_u_int32>(packet.size());
         hdr.len = static_cast<bpf_u_int32>(packet.size());
         pcap_dump(reinterpret_cast<u_char*>(dumper), &hdr, packet.data());
