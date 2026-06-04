@@ -4,6 +4,14 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-013: Protocol decoder — std::optional return, per-protocol header files, manual byte reads
+
+- **Decision**: `decoder::decode(ts, data, cap_len) -> std::optional<PacketInfo>` is a single free function in `src/decoder/protocol_decoder.cpp` that dispatches to small per-protocol inline parsers (`ip_header.hpp`, `tcp_header.hpp`, `udp_header.hpp`, `icmp_header.hpp`, `sctp_header.hpp`). Each parser is `noexcept` and bounds-checks against an `available` length before any read. A shared `detail::read_u16_be / read_u32_be` lives in `byteorder.hpp` and is the single endian conversion path.
+- **Why `std::optional` return, not throw**: the decoder is on the hot path. Throwing on every malformed packet is unacceptable at Mpps — exception throw costs hundreds of nanoseconds. `nullopt` is a zero-cost branch the compiler can predict. Hot-path discipline (DD-008) forbids exceptions here; this is how it's implemented.
+- **Why one inline header per protocol**: the mentor's spec calls for modular separation, and per-protocol parsing is the natural axis. Splitting per file lets a reader open `icmp_header.hpp` and see exactly what we extract from ICMP without scrolling past unrelated TCP code. Inline functions keep them in headers (no extra .cpp files, no link-time cost) since each is under 30 lines. Adding IPv6 or DNS-amplification detection later means adding a new header next to the existing ones, not editing a god-class.
+- **Why manual byte reads, not Linux kernel structs**: `<linux/ip.h>` etc. expose packed structs with bitfields whose layout depends on `__BYTE_ORDER__`, and including them transitively pulls in a lot of kernel-side defines. Doing `(data[0] << 8) | data[1]` is unambiguous on any platform, is constant-foldable, and produces the same machine code as `ntohs` for a typical compiler. We pay a few extra lines for zero portability surprises.
+- **Why no payload-length validation against IP total_length**: pcap can truncate (snaplen). The decoder uses `cap_len` — what the buffer actually has — for bounds checks. If a real wire packet is longer than what was captured, that's the capture stage's problem to surface, not the decoder's to second-guess. Detectors that need the on-the-wire length use `pi.length`.
+
 ## DD-012: Thin logging facade so spdlog stays behind a seam
 
 - **Decision**: All log calls outside `core/logger.cpp` go through `flowsentinel::log::{trace,debug,info,warn,error}` defined in `include/flowsentinel/core/log.hpp`. The facade is a header-only set of inline templates that forward to spdlog while preserving compile-time format-string checking. Application code never writes `spdlog::*`.

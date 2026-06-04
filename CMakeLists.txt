@@ -46,6 +46,7 @@ add_library(flowsentinel_core STATIC
     src/core/logger.cpp
     src/utils/sliding_window.cpp
     src/capture/packet_capture.cpp
+    src/decoder/protocol_decoder.cpp
 )
 target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(flowsentinel_core

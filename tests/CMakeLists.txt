@@ -48,6 +48,14 @@ target_link_libraries(test_packet_capture
 )
 gtest_discover_tests(test_packet_capture)
 
+add_executable(test_decoder test_decoder.cpp)
+target_link_libraries(test_decoder
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_decoder)
+
 # --- System / acceptance test ---
 # Builds a helper that synthesises a pcap, then a shell script runs the
 # real flowsentinel binary against it and asserts on log output. This is

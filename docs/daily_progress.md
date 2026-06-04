@@ -12,6 +12,16 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-04 — Day 3 (Week 1, wrap)
+- Discussed trajectory + resume story + integration risk strategically. Saved user-background memory (full-stack web dev moving into systems — frame systems concepts with web-dev analogies; match senior-IC framing). Created backlog for Tier B/C stretch goals (Prometheus + Grafana, SIGHUP reload, flowsentinel-cli unix socket, DNS amplification detector, eBPF/XDP fast-path, adaptive sampling). These extend the project well past the mentor's spec for portfolio strength.
+- Built `decoder/protocol_decoder` — the daemon now actually understands the packets it's capturing. Six headers (`byteorder.hpp` shared big-endian readers; `ip_header.hpp`, `tcp_header.hpp`, `udp_header.hpp`, `icmp_header.hpp`, `sctp_header.hpp` each defining a small View struct and a noexcept `parse_*` inline function) plus a single `decode()` in `src/decoder/protocol_decoder.cpp` that orchestrates Ethernet → IPv4 → transport and returns `std::optional<PacketInfo>` (nullopt = malformed, drop it). No exceptions on the hot path. Every read is bounds-checked against `cap_len`.
+- 16 new GoogleTest cases (53 total): happy paths for ICMP / TCP-SYN / UDP / SCTP-with-INIT / SCTP-with-DATA / GRE-as-unknown, bounds rejection for empty / 13-byte / non-IPv4 ethertype / truncated IP / bad IP version / impossible IHL / truncated TCP / truncated UDP / truncated ICMP / truncated SCTP / SCTP common-header-only-no-init / IPv4-with-options correctly offsetting transport.
+- Rewired `main.cpp`: `CountingHandler` → `DecodingHandler`. The summary log line now shows per-protocol counts:
+  `captured 250 packets (10500 bytes) icmp=250 tcp=0 udp=0 sctp=0 unknown=0 malformed=0`
+- Extended `tests/system/smoke.sh` to assert on `icmp=250` and `malformed=0` — system test now proves the decoder is wired into the pipeline, not just present.
+- ADR DD-013 captures the design (std::optional return, per-protocol headers, manual byte reads, why no payload-length cross-check).
+- **Next**: detection. `detection/base_detector` interface; first concrete detector `detection/icmp_flood` using `utils/sliding_window` per source IP with a bounded LRU map.
+
 ## 2026-06-04 — Day 3 (Week 1, very end of day)
 - Reality check on testing methodology. Pushed back to think through how this whole thing actually gets tested, especially given Jio integration uncertainty.
 - Added `--pcap-file <path>` flag to `main.cpp`: same daemon, but reads from an offline pcap savefile instead of a live interface. No `CAP_NET_RAW` needed; deterministic input. Unlocks tier-3 testing without root.

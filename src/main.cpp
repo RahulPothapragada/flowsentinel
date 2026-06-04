@@ -10,6 +10,8 @@
 #include "flowsentinel/core/config_manager.hpp"
 #include "flowsentinel/core/log.hpp"
 #include "flowsentinel/core/logger.hpp"
+#include "flowsentinel/core/types.hpp"
+#include "flowsentinel/decoder/protocol_decoder.hpp"
 
 namespace {
 
@@ -25,18 +27,44 @@ extern "C" void handle_signal(int /*sig*/) {
     }
 }
 
-// Placeholder handler. Counts packets and emits a sampled progress line.
-// Will be replaced by ProtocolDecoder -> DetectionEngine in upcoming
-// modules.
-class CountingHandler : public flowsentinel::capture::PacketHandler {
+// Handler wired to the protocol decoder. Every captured frame is parsed
+// into a PacketInfo; malformed frames are counted but otherwise ignored.
+// Per-protocol counters are reported in periodic sampled log lines and
+// in the final summary on shutdown. Detection / mitigation will hook in
+// here in the next module.
+class DecodingHandler : public flowsentinel::capture::PacketHandler {
   public:
-    void on_packet(const flowsentinel::core::Timestamp& /*ts*/, const std::uint8_t* /*data*/,
+    void on_packet(const flowsentinel::core::Timestamp& ts, const std::uint8_t* data,
                    std::size_t cap_len) noexcept override {
         ++packet_count_;
         total_bytes_ += cap_len;
+        const auto pi = flowsentinel::decoder::decode(ts, data, cap_len);
+        if (!pi.has_value()) {
+            ++malformed_count_;
+        } else {
+            switch (pi->protocol) {
+                case flowsentinel::core::Protocol::kIcmp:
+                    ++icmp_count_;
+                    break;
+                case flowsentinel::core::Protocol::kTcp:
+                    ++tcp_count_;
+                    break;
+                case flowsentinel::core::Protocol::kUdp:
+                    ++udp_count_;
+                    break;
+                case flowsentinel::core::Protocol::kSctp:
+                    ++sctp_count_;
+                    break;
+                case flowsentinel::core::Protocol::kUnknown:
+                    ++unknown_count_;
+                    break;
+            }
+        }
         if (packet_count_ % 100 == 0) {
-            // Sampled so we don't blow out the log queue under load.
-            flowsentinel::log::info("packets={} bytes={}", packet_count_, total_bytes_);
+            flowsentinel::log::info(
+                "packets={} bytes={} icmp={} tcp={} udp={} sctp={} unknown={} malformed={}",
+                packet_count_, total_bytes_, icmp_count_, tcp_count_, udp_count_, sctp_count_,
+                unknown_count_, malformed_count_);
         }
     }
 
@@ -46,10 +74,34 @@ class CountingHandler : public flowsentinel::capture::PacketHandler {
     std::uint64_t total_bytes() const noexcept {
         return total_bytes_;
     }
+    std::uint64_t icmp_count() const noexcept {
+        return icmp_count_;
+    }
+    std::uint64_t tcp_count() const noexcept {
+        return tcp_count_;
+    }
+    std::uint64_t udp_count() const noexcept {
+        return udp_count_;
+    }
+    std::uint64_t sctp_count() const noexcept {
+        return sctp_count_;
+    }
+    std::uint64_t unknown_count() const noexcept {
+        return unknown_count_;
+    }
+    std::uint64_t malformed_count() const noexcept {
+        return malformed_count_;
+    }
 
   private:
     std::uint64_t packet_count_ = 0;
     std::uint64_t total_bytes_ = 0;
+    std::uint64_t icmp_count_ = 0;
+    std::uint64_t tcp_count_ = 0;
+    std::uint64_t udp_count_ = 0;
+    std::uint64_t sctp_count_ = 0;
+    std::uint64_t unknown_count_ = 0;
+    std::uint64_t malformed_count_ = 0;
 };
 
 void print_usage(const char* prog) {
@@ -113,7 +165,7 @@ int main(int argc, char* argv[]) {
         flowsentinel::log::info("mode=offline pcap_file={}", pcap_file);
     }
 
-    CountingHandler handler;
+    DecodingHandler handler;
     std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
     try {
         if (pcap_file.empty()) {
@@ -141,8 +193,11 @@ int main(int argc, char* argv[]) {
     }
 
     g_capture.store(nullptr, std::memory_order_relaxed);
-    flowsentinel::log::info("captured {} packets ({} bytes) before shutdown",
-                            handler.packet_count(), handler.total_bytes());
+    flowsentinel::log::info(
+        "captured {} packets ({} bytes) icmp={} tcp={} udp={} sctp={} unknown={} malformed={}",
+        handler.packet_count(), handler.total_bytes(), handler.icmp_count(), handler.tcp_count(),
+        handler.udp_count(), handler.sctp_count(), handler.unknown_count(),
+        handler.malformed_count());
     flowsentinel::log::info("flowsentinel shutting down");
     flowsentinel::core::shutdown_logger();
     return exit_code;

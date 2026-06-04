@@ -63,10 +63,23 @@ if ! grep -q "captured $PACKET_COUNT packets" "$LOG"; then
     cat "$LOG" >&2
     exit 1
 fi
+# Decoder pipeline check: all synthetic packets are ICMP, so the per-protocol
+# counters in the summary line must show icmp=$PACKET_COUNT and zero
+# malformed / unknown.
+if ! grep -q "icmp=$PACKET_COUNT " "$LOG"; then
+    echo "FAIL: expected 'icmp=$PACKET_COUNT' in summary line:" >&2
+    cat "$LOG" >&2
+    exit 1
+fi
+if ! grep -q "malformed=0" "$LOG"; then
+    echo "FAIL: expected 'malformed=0' in summary line:" >&2
+    cat "$LOG" >&2
+    exit 1
+fi
 if ! grep -q "flowsentinel shutting down" "$LOG"; then
     echo "FAIL: expected clean-shutdown line not found in log:" >&2
     cat "$LOG" >&2
     exit 1
 fi
 
-echo "OK: system smoke test passed ($PACKET_COUNT packets processed, clean shutdown)"
+echo "OK: system smoke test passed ($PACKET_COUNT packets, all ICMP, clean shutdown)"
