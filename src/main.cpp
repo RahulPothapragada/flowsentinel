@@ -1,5 +1,3 @@
-#include <spdlog/spdlog.h>
-
 #include <atomic>
 #include <csignal>
 #include <cstdint>
@@ -10,6 +8,7 @@
 
 #include "flowsentinel/capture/packet_capture.hpp"
 #include "flowsentinel/core/config_manager.hpp"
+#include "flowsentinel/core/log.hpp"
 #include "flowsentinel/core/logger.hpp"
 
 namespace {
@@ -37,7 +36,7 @@ class CountingHandler : public flowsentinel::capture::PacketHandler {
         total_bytes_ += cap_len;
         if (packet_count_ % 100 == 0) {
             // Sampled so we don't blow out the log queue under load.
-            spdlog::info("packets={} bytes={}", packet_count_, total_bytes_);
+            flowsentinel::log::info("packets={} bytes={}", packet_count_, total_bytes_);
         }
     }
 
@@ -97,16 +96,17 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    spdlog::info("flowsentinel v0.1.0 starting");
-    spdlog::info("config: interface={} snaplen={} promiscuous={} bpf='{}'", cfg.capture.interface,
-                 cfg.capture.snaplen, cfg.capture.promiscuous, cfg.capture.bpf_filter);
+    flowsentinel::log::info("flowsentinel v0.1.0 starting");
+    flowsentinel::log::info("config: interface={} snaplen={} promiscuous={} bpf='{}'",
+                            cfg.capture.interface, cfg.capture.snaplen, cfg.capture.promiscuous,
+                            cfg.capture.bpf_filter);
 
     CountingHandler handler;
     std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
     try {
         capture = flowsentinel::capture::PacketCapture::open_live(cfg.capture, handler);
     } catch (const flowsentinel::capture::CaptureError& e) {
-        spdlog::error("capture open failed: {}", e.what());
+        flowsentinel::log::error("capture open failed: {}", e.what());
         flowsentinel::core::shutdown_logger();
         return 1;
     }
@@ -115,19 +115,19 @@ int main(int argc, char* argv[]) {
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
-    spdlog::info("entering capture loop on {}", cfg.capture.interface);
+    flowsentinel::log::info("entering capture loop on {}", cfg.capture.interface);
     int exit_code = 0;
     try {
         capture->run();
     } catch (const flowsentinel::capture::CaptureError& e) {
-        spdlog::error("capture loop failed: {}", e.what());
+        flowsentinel::log::error("capture loop failed: {}", e.what());
         exit_code = 1;
     }
 
     g_capture.store(nullptr, std::memory_order_relaxed);
-    spdlog::info("captured {} packets ({} bytes) before shutdown", handler.packet_count(),
-                 handler.total_bytes());
-    spdlog::info("flowsentinel shutting down");
+    flowsentinel::log::info("captured {} packets ({} bytes) before shutdown",
+                            handler.packet_count(), handler.total_bytes());
+    flowsentinel::log::info("flowsentinel shutting down");
     flowsentinel::core::shutdown_logger();
     return exit_code;
 }

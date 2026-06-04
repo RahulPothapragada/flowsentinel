@@ -1,5 +1,4 @@
 #include <gtest/gtest.h>
-#include <spdlog/spdlog.h>
 
 #include <filesystem>
 #include <fstream>
@@ -7,6 +6,7 @@
 #include <string>
 
 #include "flowsentinel/core/config_manager.hpp"
+#include "flowsentinel/core/log.hpp"
 #include "flowsentinel/core/logger.hpp"
 
 namespace fs = std::filesystem;
@@ -56,7 +56,7 @@ TEST_F(LoggerLifecycle, InitAndLogWritesToFile) {
     cfg.syslog = false;
 
     init_logger(cfg);
-    spdlog::info("hello from test {}", 42);
+    flowsentinel::log::info("hello from test {}", 42);
     // Async drain happens on shutdown.
     shutdown_logger();
 
@@ -82,8 +82,8 @@ TEST_F(LoggerLifecycle, RespectsLogLevel) {
     cfg.syslog = false;
 
     init_logger(cfg);
-    spdlog::info("this is info, should be filtered");
-    spdlog::warn("this is a warning, should appear");
+    flowsentinel::log::info("this is info, should be filtered");
+    flowsentinel::log::warn("this is a warning, should appear");
     shutdown_logger();
 
     auto contents = read_file(log_path);

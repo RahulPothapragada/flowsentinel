@@ -4,6 +4,14 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-012: Thin logging facade so spdlog stays behind a seam
+
+- **Decision**: All log calls outside `core/logger.cpp` go through `flowsentinel::log::{trace,debug,info,warn,error}` defined in `include/flowsentinel/core/log.hpp`. The facade is a header-only set of inline templates that forward to spdlog while preserving compile-time format-string checking. Application code never writes `spdlog::*`.
+- **Why**: This project will be integrated into Jio's production codebase, and we do not yet know whether they use spdlog. If they use a different backend, swapping spdlog out should be a change to two files (`core/logger.cpp` and `core/log.hpp` bodies) — not a sweep through every module. Catching the leak now (five callsites in main.cpp) is much cheaper than catching it after detectors and alerts have spread it everywhere.
+- **Why a header-only facade and not a virtual interface**: virtual dispatch on every log call adds overhead and an indirection per call site. Templated inline wrappers cost zero at the call site (the spdlog call is inlined through) and still give us the single edit point we need. The spdlog header transitively leaks at compile time, but no caller writes spdlog names — the seam is logical, sufficient for our refactor goal.
+- **Trade-off**: `spdlog.h` is still included by callers (transitively). If Jio bans spdlog as a build-time dependency too (not just as an API surface), we would need to put the facade bodies in a `.cpp` file and trade compile-time format checking for ABI isolation. Not worth doing pre-emptively. Documented in `docs/integration_notes.md`.
+- **Why not a macro façade** (`#define FS_LOG_INFO(...) ...`): macros bypass argument-dependent lookup, fight clang-tidy, and look ugly in stack traces. Templates do the same job with none of those costs.
+
 ## DD-011: PacketCapture — virtual handler interface, factory + RAII, offline mode for tests
 
 - **Decision**: `PacketCapture` is a non-copyable, non-movable class that owns a `pcap_t*` via RAII. Two static factories — `open_live(cfg, handler)` and `open_offline(path, handler)` — return `unique_ptr<PacketCapture>`. The hot path delivers each packet to a `PacketHandler` interface with one virtual method, `on_packet(ts, data, cap_len) noexcept`.

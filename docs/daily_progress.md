@@ -12,6 +12,15 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-04 — Day 3 (Week 1, end of day)
+- Integration-risk audit. We're building against the mentor's standalone-daemon spec without knowing Jio's actual conventions (build system, style guide, logging library, config system, deployment shape, observability stack, threading model). Real risk; documenting and bounding it now is much cheaper than catching it later.
+- Wrote `docs/integration_notes.md` — table of every external dependency, where it touches our code, and what an integration swap costs. Foundation rule: every dep is concentrated in one module; no module other than the owning one references the dep's symbols.
+- Wrote `docs/questions_for_mentor.md` — copy-paste-ready list to send. Covers build system, language standard, style, logging, config delivery, observability, packaging, capability model, existing infra (libpcap / nftables / alert bus), threading targets, CI/security review.
+- Added `core/log.hpp` — thin templated facade (`flowsentinel::log::{trace,debug,info,warn,error}`). Migrated `main.cpp` (5 callsites) and `test_logger.cpp` (3 callsites) so the only file outside the logger module that references `spdlog::` is `core/logger.cpp` itself. Verified by `grep -rn 'spdlog::' src include tests` — clean.
+- ADR DD-012 captures the facade choice (header-only templates, not macros, not virtual interface).
+- 34/34 tests still passing after the facade migration.
+- **Next**: `decoder/protocol_decoder` + per-protocol headers (Ethernet → IP → {TCP, UDP, ICMP, SCTP}). Bounds-check every header before reading. Output `PacketInfo`. Wire into main so the daemon understands what it's capturing.
+
 ## 2026-06-04 — Day 3 (Week 1, late night)
 - Wrote `capture/packet_capture` — first module that actually opens the network. RAII pcap handle, static factories `open_live` and `open_offline` returning `unique_ptr`, `PacketHandler` virtual interface with one `noexcept` method on the hot path. `stop()` calls `pcap_breakloop` (async-signal-safe).
 - Wired into `main.cpp`: `CountingHandler` placeholder counts packets + samples a log line every 100; global atomic pointer lets the SIGTERM handler call `capture->stop()`; idle sleep loop replaced with `capture->run()`.
