@@ -29,8 +29,12 @@ FlowSentinel reads its runtime configuration from a JSON file. See `config/flows
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `level` | string | `"info"` | One of `trace`, `debug`, `info`, `warn`, `error`. |
-| `file` | string | `"logs/flowsentinel.log"` | Path to log file. |
-| `syslog` | bool | true | Also emit logs to syslog. |
+| `file` | string | `"logs/flowsentinel.log"` | Path to rotating log file. Parent directory is auto-created. |
+| `syslog` | bool | true | Also emit logs to syslog (user facility). |
+| `max_file_size_mb` | int | 50 | Per-file rotation size threshold in MB. Must be > 0. |
+| `max_files` | int | 10 | Number of rotated files to retain. Must be > 0. |
+
+Logging is asynchronous with a bounded queue (8192 entries). Under sustained log pressure the oldest queued messages are dropped — by design — so that the capture path is never blocked by disk I/O. See `docs/design_decisions.md` DD-007.
 
 ## `detection` _(planned)_
 

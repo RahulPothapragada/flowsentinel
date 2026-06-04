@@ -19,6 +19,8 @@ struct LoggingConfig {
     std::string level = "info";
     std::string file = "logs/flowsentinel.log";
     bool syslog = true;
+    int max_file_size_mb = 50;
+    int max_files = 10;
 };
 
 struct DetectorConfig {

@@ -15,3 +15,11 @@ target_link_libraries(test_config_manager
         GTest::gtest_main
 )
 gtest_discover_tests(test_config_manager)
+
+add_executable(test_logger test_logger.cpp)
+target_link_libraries(test_logger
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_logger)

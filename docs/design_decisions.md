@@ -4,6 +4,13 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-007: Async logging with bounded queue and overrun-oldest overflow
+
+- **Decision**: The logger uses spdlog's async mode with a fixed-size thread-pool queue (8192 entries, 1 worker thread) and `overrun_oldest` overflow policy. When the queue is full, the OLDEST queued log message is discarded, not the producer.
+- **Why**: At telecom packet rates (Mpps) a synchronous logger would stall the capture loop on every disk write. Blocking-on-full would convert log pressure into dropped packets, which is exactly what we are trying to detect. Dropping the oldest log line is the least-bad failure: alerts and recent events survive, ancient backlog is lost.
+- **Trade-off**: Under sustained log storms we lose visibility into the earliest events of the storm. Acceptable — the *recent* state is what operators need during an incident. If we ever need lossless audit logging, that's a separate sink with its own backpressure (e.g., a syslog-relay with disk spool), not a change to this policy.
+- **Implications for callers**: Never assume a log line has been written when `spdlog::info(...)` returns. `shutdown_logger()` is what drains the queue, and must be called before exit.
+
 ## DD-006: Config loader as a free function returning a value, not a class
 
 - **Decision**: `load_config(path) -> Config` is a free function that returns a fully-populated `Config` value. No `ConfigManager` class, no singleton, no internal state.

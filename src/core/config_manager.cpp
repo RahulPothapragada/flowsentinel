@@ -52,15 +52,19 @@ CaptureConfig parse_capture(const json& j) {
 
 LoggingConfig parse_logging(const json& j) {
     require_object(j, "logging");
-    reject_unknown_keys(j, {"level", "file", "syslog"}, "logging");
+    reject_unknown_keys(j, {"level", "file", "syslog", "max_file_size_mb", "max_files"}, "logging");
     LoggingConfig l;
     l.level = j.value("level", l.level);
     l.file = j.value("file", l.file);
     l.syslog = j.value("syslog", l.syslog);
+    l.max_file_size_mb = j.value("max_file_size_mb", l.max_file_size_mb);
+    l.max_files = j.value("max_files", l.max_files);
     static const std::set<std::string> valid_levels{"trace", "debug", "info", "warn", "error"};
     if (valid_levels.find(l.level) == valid_levels.end()) {
         throw ConfigError("'logging.level' must be one of trace|debug|info|warn|error");
     }
+    check_positive(l.max_file_size_mb, "logging.max_file_size_mb");
+    check_positive(l.max_files, "logging.max_files");
     return l;
 }
 

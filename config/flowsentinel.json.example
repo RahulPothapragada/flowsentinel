@@ -9,7 +9,9 @@
   "logging": {
     "level": "info",
     "file": "logs/flowsentinel.log",
-    "syslog": true
+    "syslog": true,
+    "max_file_size_mb": 50,
+    "max_files": 10
   },
   "detection": {
     "icmp_flood": {
