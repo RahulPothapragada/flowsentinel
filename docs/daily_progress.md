@@ -12,6 +12,15 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-04 — Day 3 (Week 1, late night)
+- Wrote `capture/packet_capture` — first module that actually opens the network. RAII pcap handle, static factories `open_live` and `open_offline` returning `unique_ptr`, `PacketHandler` virtual interface with one `noexcept` method on the hot path. `stop()` calls `pcap_breakloop` (async-signal-safe).
+- Wired into `main.cpp`: `CountingHandler` placeholder counts packets + samples a log line every 100; global atomic pointer lets the SIGTERM handler call `capture->stop()`; idle sleep loop replaced with `capture->run()`.
+- 6 new GoogleTest cases (34 total): offline reads N packets and delivers identical bytes, empty-file delivers zero, timestamps match savefile, open_offline throws on missing file, open_live throws on unknown interface, stop-after-run is safe. Test packets are hand-rolled minimal Ethernet+IPv4+ICMP-echo bytes and written via `pcap_dump` so the suite has no binary fixtures.
+- End-to-end smoke: `sudo ./build/flowsentinel --config <lo-config>` with concurrent `ping -c 250 -i 0.005 127.0.0.1` captured all 500 packets (request + reply), sampled logging worked, SIGTERM cleanly broke the loop, summary log line shows total count + bytes.
+- ADR DD-011 captures the factory + virtual-handler + offline-mode + breakloop choices.
+- **Operational note**: `pcap_open_live` needs `CAP_NET_RAW` actually present on the running process — the dev container has the cap but the non-root `dev` user doesn't inherit it. Use `sudo` (NOPASSWD set in Dockerfile) or `sudo setcap cap_net_raw,cap_net_admin=eip ./build/flowsentinel` once. Production deployment will use systemd `AmbientCapabilities=` or file caps.
+- **Next**: `decoder/protocol_decoder` + per-protocol headers — parse Ethernet → IP → {TCP, UDP, ICMP, SCTP} from raw bytes into `PacketInfo`. Bounds-check every header. Wire it into the handler so the daemon actually understands what it's capturing.
+
 ## 2026-06-04 — Day 3 (Week 1, night)
 - Wrote `utils/sliding_window` — bucketed time-windowed counter, the per-source-IP rate primitive used by every flood detector. `std::array<uint32_t, 32>` storage, no heap, no exceptions, trivially copyable.
 - 11 GoogleTest cases (28 total now): empty, single-bucket burst, cross-bucket, eviction by age, recent-survives-while-old-evicts, rate-matches-count, reset, long-quiet fast-clear path, num_buckets clamping, introspection, and a static_assert that the type stays trivially copyable.

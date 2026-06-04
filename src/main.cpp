@@ -1,23 +1,57 @@
 #include <spdlog/spdlog.h>
 
 #include <atomic>
-#include <chrono>
 #include <csignal>
-#include <cstring>
+#include <cstdint>
+#include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
-#include <thread>
 
+#include "flowsentinel/capture/packet_capture.hpp"
 #include "flowsentinel/core/config_manager.hpp"
 #include "flowsentinel/core/logger.hpp"
 
 namespace {
 
-std::atomic<bool> g_shutdown{false};
+// Set when the capture loop is live so the signal handler can break it.
+// Plain pointer (not atomic shared_ptr) — we set it after construction
+// and clear it before destruction.
+std::atomic<flowsentinel::capture::PacketCapture*> g_capture{nullptr};
 
 extern "C" void handle_signal(int /*sig*/) {
-    g_shutdown.store(true, std::memory_order_relaxed);
+    auto* capture = g_capture.load(std::memory_order_relaxed);
+    if (capture != nullptr) {
+        capture->stop();
+    }
 }
+
+// Placeholder handler. Counts packets and emits a sampled progress line.
+// Will be replaced by ProtocolDecoder -> DetectionEngine in upcoming
+// modules.
+class CountingHandler : public flowsentinel::capture::PacketHandler {
+  public:
+    void on_packet(const flowsentinel::core::Timestamp& /*ts*/, const std::uint8_t* /*data*/,
+                   std::size_t cap_len) noexcept override {
+        ++packet_count_;
+        total_bytes_ += cap_len;
+        if (packet_count_ % 100 == 0) {
+            // Sampled so we don't blow out the log queue under load.
+            spdlog::info("packets={} bytes={}", packet_count_, total_bytes_);
+        }
+    }
+
+    std::uint64_t packet_count() const noexcept {
+        return packet_count_;
+    }
+    std::uint64_t total_bytes() const noexcept {
+        return total_bytes_;
+    }
+
+  private:
+    std::uint64_t packet_count_ = 0;
+    std::uint64_t total_bytes_ = 0;
+};
 
 void print_usage(const char* prog) {
     std::cerr << "Usage: " << prog << " --config <path>\n"
@@ -63,19 +97,37 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    spdlog::info("flowsentinel v0.1.0 starting");
+    spdlog::info("config: interface={} snaplen={} promiscuous={} bpf='{}'", cfg.capture.interface,
+                 cfg.capture.snaplen, cfg.capture.promiscuous, cfg.capture.bpf_filter);
+
+    CountingHandler handler;
+    std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
+    try {
+        capture = flowsentinel::capture::PacketCapture::open_live(cfg.capture, handler);
+    } catch (const flowsentinel::capture::CaptureError& e) {
+        spdlog::error("capture open failed: {}", e.what());
+        flowsentinel::core::shutdown_logger();
+        return 1;
+    }
+
+    g_capture.store(capture.get(), std::memory_order_relaxed);
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
-    spdlog::info("flowsentinel v0.1.0 starting");
-    spdlog::info("config: interface={} snaplen={} promiscuous={}", cfg.capture.interface,
-                 cfg.capture.snaplen, cfg.capture.promiscuous);
-    spdlog::info("daemon idle - capture/detection not yet wired up");
-
-    while (!g_shutdown.load(std::memory_order_relaxed)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    spdlog::info("entering capture loop on {}", cfg.capture.interface);
+    int exit_code = 0;
+    try {
+        capture->run();
+    } catch (const flowsentinel::capture::CaptureError& e) {
+        spdlog::error("capture loop failed: {}", e.what());
+        exit_code = 1;
     }
 
+    g_capture.store(nullptr, std::memory_order_relaxed);
+    spdlog::info("captured {} packets ({} bytes) before shutdown", handler.packet_count(),
+                 handler.total_bytes());
     spdlog::info("flowsentinel shutting down");
     flowsentinel::core::shutdown_logger();
-    return 0;
+    return exit_code;
 }

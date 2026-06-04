@@ -4,6 +4,15 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-011: PacketCapture — virtual handler interface, factory + RAII, offline mode for tests
+
+- **Decision**: `PacketCapture` is a non-copyable, non-movable class that owns a `pcap_t*` via RAII. Two static factories — `open_live(cfg, handler)` and `open_offline(path, handler)` — return `unique_ptr<PacketCapture>`. The hot path delivers each packet to a `PacketHandler` interface with one virtual method, `on_packet(ts, data, cap_len) noexcept`.
+- **Why a virtual interface (not `std::function`)**: `std::function` copy/move can allocate, and the call has type-erased overhead. A virtual method is one indirect call per packet — identical cost to a function pointer — and unlike `std::function` it is allocation-free at the call site. It also makes mock handlers trivial in tests.
+- **Why a static factory rather than a public ctor**: opening a libpcap handle has multiple failure modes (interface, permissions, BPF filter); doing this in a constructor body forces partial-construction handling. Factories return `unique_ptr<>` on success or throw `CaptureError` on failure — the caller never sees a half-built capture.
+- **Why an offline-mode factory in production code (not test-only)**: tests need to drive the capture loop with deterministic input, and `pcap_open_offline()` is the cleanest way. Hiding it behind an internal "test hook" would either expose private state or duplicate the loop machinery. Keeping it as a first-class factory also has operational value — replaying a captured incident pcap against the daemon offline is a reasonable debugging workflow.
+- **Why a C-linkage thunk for `pcap_loop`**: `pcap_loop` takes a C function pointer. We pass `&handler` (not `this`) as the opaque cookie and dispatch directly; one fewer indirection per packet.
+- **Why `pcap_breakloop` for stop**: libpcap explicitly documents `pcap_breakloop` as async-signal-safe. `stop()` is callable from a SIGTERM handler without locking. Compare to the alternative — setting an atomic flag we check between packets — which would require restructuring the loop and adds polling latency.
+
 ## DD-010: SlidingWindow — bucketed counter over fixed-size array
 
 - **Decision**: `utils::SlidingWindow` is a bucketed counter: window divided into N equal-sized buckets in a `std::array<uint32_t, kMaxBuckets>`. `record(now)` ages out expired buckets then increments the head bucket. `count(now)` ages out and sums all buckets.

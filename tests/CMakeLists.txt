@@ -39,3 +39,11 @@ target_link_libraries(test_sliding_window
         GTest::gtest_main
 )
 gtest_discover_tests(test_sliding_window)
+
+add_executable(test_packet_capture test_packet_capture.cpp)
+target_link_libraries(test_packet_capture
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_packet_capture)
