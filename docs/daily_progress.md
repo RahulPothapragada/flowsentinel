@@ -12,6 +12,17 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-04 — Day 3 (Week 1, very end of day)
+- Reality check on testing methodology. Pushed back to think through how this whole thing actually gets tested, especially given Jio integration uncertainty.
+- Added `--pcap-file <path>` flag to `main.cpp`: same daemon, but reads from an offline pcap savefile instead of a live interface. No `CAP_NET_RAW` needed; deterministic input. Unlocks tier-3 testing without root.
+- Added `tests/system/` directory with the first tier-3 test:
+  - `make_test_pcap.cpp`: tiny C++ helper using `pcap_dump_open` to synthesise N copies of a fixed ICMP-echo packet. No binary fixtures in git.
+  - `smoke.sh`: bash script that generates a 250-packet pcap, writes a minimal config to /tmp, runs `./flowsentinel --config ... --pcap-file ...`, and asserts on log content. Registered with ctest via `add_test()`.
+- Rewrote `docs/testing_guide.md` with the explicit four-tier pyramid (unit / integration / system / perf+soak), what goes where, the exact pattern for writing tier-3 tests, and the Week 8 mentor demo flow.
+- 35/35 tests now passing (was 34 — added SystemSmoke). End-to-end verified: `bash tests/system/smoke.sh ./build/flowsentinel ./build/tests/make_test_pcap` shows generation → ingestion → assertion all succeed.
+- **Why this matters more than another module**: when Jio integration questions land, the *adapters* may swap, but the *testing pattern* won't. The tier-3 shape (synth input → real binary → log assertion) is what we'll demo to the mentor in Week 8, and it stays the same whether the daemon ships standalone or embedded.
+- **Next**: now safe to build `decoder/protocol_decoder` — pure logic, zero new external deps, immediately testable at tier 1 and (once wired in) at tier 3 by extending make_test_pcap with a few more packet shapes.
+
 ## 2026-06-04 — Day 3 (Week 1, end of day)
 - Integration-risk audit. We're building against the mentor's standalone-daemon spec without knowing Jio's actual conventions (build system, style guide, logging library, config system, deployment shape, observability stack, threading model). Real risk; documenting and bounding it now is much cheaper than catching it later.
 - Wrote `docs/integration_notes.md` — table of every external dependency, where it touches our code, and what an integration swap costs. Foundation rule: every dep is concentrated in one module; no module other than the owning one references the dep's symbols.

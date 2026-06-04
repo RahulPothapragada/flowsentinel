@@ -53,18 +53,26 @@ class CountingHandler : public flowsentinel::capture::PacketHandler {
 };
 
 void print_usage(const char* prog) {
-    std::cerr << "Usage: " << prog << " --config <path>\n"
-              << "       " << prog << " --help\n";
+    std::cerr << "Usage: " << prog << " --config <path> [--pcap-file <path>]\n"
+              << "       " << prog << " --help\n"
+              << "\n"
+              << "  --config      Path to JSON config (required).\n"
+              << "  --pcap-file   Read packets from an offline pcap file instead of the\n"
+              << "                live interface. No CAP_NET_RAW required. Mainly for\n"
+              << "                system tests and incident replay.\n";
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
     std::string config_path;
+    std::string pcap_file;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if ((arg == "--config" || arg == "-c") && i + 1 < argc) {
             config_path = argv[++i];
+        } else if (arg == "--pcap-file" && i + 1 < argc) {
+            pcap_file = argv[++i];
         } else if (arg == "--help" || arg == "-h") {
             print_usage(argv[0]);
             return 0;
@@ -97,14 +105,22 @@ int main(int argc, char* argv[]) {
     }
 
     flowsentinel::log::info("flowsentinel v0.1.0 starting");
-    flowsentinel::log::info("config: interface={} snaplen={} promiscuous={} bpf='{}'",
-                            cfg.capture.interface, cfg.capture.snaplen, cfg.capture.promiscuous,
-                            cfg.capture.bpf_filter);
+    if (pcap_file.empty()) {
+        flowsentinel::log::info("mode=live interface={} snaplen={} promiscuous={} bpf='{}'",
+                                cfg.capture.interface, cfg.capture.snaplen, cfg.capture.promiscuous,
+                                cfg.capture.bpf_filter);
+    } else {
+        flowsentinel::log::info("mode=offline pcap_file={}", pcap_file);
+    }
 
     CountingHandler handler;
     std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
     try {
-        capture = flowsentinel::capture::PacketCapture::open_live(cfg.capture, handler);
+        if (pcap_file.empty()) {
+            capture = flowsentinel::capture::PacketCapture::open_live(cfg.capture, handler);
+        } else {
+            capture = flowsentinel::capture::PacketCapture::open_offline(pcap_file, handler);
+        }
     } catch (const flowsentinel::capture::CaptureError& e) {
         flowsentinel::log::error("capture open failed: {}", e.what());
         flowsentinel::core::shutdown_logger();
@@ -115,7 +131,7 @@ int main(int argc, char* argv[]) {
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
-    flowsentinel::log::info("entering capture loop on {}", cfg.capture.interface);
+    flowsentinel::log::info("entering capture loop");
     int exit_code = 0;
     try {
         capture->run();

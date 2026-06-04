@@ -47,3 +47,17 @@ target_link_libraries(test_packet_capture
         GTest::gtest_main
 )
 gtest_discover_tests(test_packet_capture)
+
+# --- System / acceptance test ---
+# Builds a helper that synthesises a pcap, then a shell script runs the
+# real flowsentinel binary against it and asserts on log output. This is
+# the tier-3 test in docs/testing_guide.md.
+add_executable(make_test_pcap system/make_test_pcap.cpp)
+target_link_libraries(make_test_pcap PRIVATE PkgConfig::PCAP)
+
+add_test(
+    NAME SystemSmoke
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/smoke.sh
+            $<TARGET_FILE:flowsentinel>
+            $<TARGET_FILE:make_test_pcap>
+)
