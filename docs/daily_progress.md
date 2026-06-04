@@ -12,6 +12,13 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-04 — Day 3 (Week 1, night)
+- Wrote `utils/sliding_window` — bucketed time-windowed counter, the per-source-IP rate primitive used by every flood detector. `std::array<uint32_t, 32>` storage, no heap, no exceptions, trivially copyable.
+- 11 GoogleTest cases (28 total now): empty, single-bucket burst, cross-bucket, eviction by age, recent-survives-while-old-evicts, rate-matches-count, reset, long-quiet fast-clear path, num_buckets clamping, introspection, and a static_assert that the type stays trivially copyable.
+- Bug caught by tests: used "epoch==0" as the "uninitialised" sentinel; collided with the legitimate test input `at(0ms)` and broke eviction. Replaced with explicit `bool started_` flag. Lesson worth a code comment + ADR note — "the sentinel value you chose is part of your input domain."
+- ADR DD-010 captures the bucketed-counter choice vs the alternatives (timestamp log, token bucket, EWMA), and the started_-flag fix.
+- **Next**: `capture/packet_capture` — first module that actually opens a libpcap handle and emits PacketInfo into a callback. RAII for the pcap handle, BPF filter from config, no allocs in the callback path.
+
 ## 2026-06-04 — Day 3 (Week 1, late evening)
 - Retrofit pass for Jio context on prior work: added DD-008 codifying hot-path vs cold-path rules (no allocs / no exceptions / bounded state / no blocking I/O on the hot path; allocs and exceptions fine on the cold path). Updated `architecture.md` with the same classification, plus an explicit Bounded State Policy section. Foundation and `config_manager` reviewed — both fine as-is (config_manager is cold path).
 - Wrote `core/types.hpp` (header-only): `PacketInfo` trivially-copyable struct, `Protocol` enum with IANA values, `TcpFlag` bitmask constants, `IpV4Addr` alias (host byte order), `Timestamp` alias (`system_clock::time_point`), inline `to_string(Protocol)` returning `std::string_view`.

@@ -4,6 +4,17 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-010: SlidingWindow — bucketed counter over fixed-size array
+
+- **Decision**: `utils::SlidingWindow` is a bucketed counter: window divided into N equal-sized buckets in a `std::array<uint32_t, kMaxBuckets>`. `record(now)` ages out expired buckets then increments the head bucket. `count(now)` ages out and sums all buckets.
+- **Why this and not the alternatives**:
+  - *Log of timestamps* (deque of every event time): O(1) record, but unbounded under attack — exactly the failure mode this daemon exists to prevent. Rejected.
+  - *Token bucket / leaky bucket*: continuous-time rate limiter. Different semantics — designed for enforcement, not measurement. Doesn't naturally answer "how many events in the last T seconds."
+  - *EWMA*: smooths history exponentially. Useful for trend detection, but we want sharp "more than N events in the last T seconds" decisions for flood thresholds. EWMA would smear the threshold across history.
+  - *Bucketed counter*: bounded memory (`sizeof(SlidingWindow)` is constant), O(1) amortized record, O(num_buckets) count. Accuracy is one bucket-width — fine for flood detection at 10 buckets per 5-second window (500ms resolution).
+- **Trivially copyable, fixed-size array**: every detector will hold a map of `SlidingWindow` per source IP. The map itself will be bounded with LRU eviction (DD-008). The per-source SlidingWindow value must be trivially copyable so the eviction-and-replacement path doesn't allocate, and so the future SPSC ring buffer can move state by `memcpy`.
+- **Why `bool started_` and not "epoch == 0" sentinel**: the obvious sentinel for "uninitialized" — a default-constructed `time_point` whose `time_since_epoch().count() == 0` — collides with a legitimate input value `Timestamp(0ms)`. Trips immediately in tests that pass `at(0ms)` and silently re-anchors on every call, never advancing. Cost of `bool started_` is one byte with padding; correctness gain is full. (This was caught by the eviction test, not by the happy-path test — useful reminder that "edge of input domain" includes "the sentinel value you chose.")
+
 ## DD-009: PacketInfo design — trivially copyable, host byte order, IPv4-only v1
 
 - **Decision**: `PacketInfo` is a trivially-copyable POD-like struct holding source/dest IPv4 (host byte order), source/dest port, length, protocol enum, TCP flag bitmask, SCTP-INIT flag, and a `system_clock::time_point` timestamp. Total layout ≤ 64 bytes, enforced by `static_assert`. IPv6 support is deferred.

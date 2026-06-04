@@ -44,6 +44,7 @@ pkg_check_modules(PCAP REQUIRED IMPORTED_TARGET libpcap)
 add_library(flowsentinel_core STATIC
     src/core/config_manager.cpp
     src/core/logger.cpp
+    src/utils/sliding_window.cpp
 )
 target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(flowsentinel_core
