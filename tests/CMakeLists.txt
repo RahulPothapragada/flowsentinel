@@ -23,3 +23,11 @@ target_link_libraries(test_logger
         GTest::gtest_main
 )
 gtest_discover_tests(test_logger)
+
+add_executable(test_types test_types.cpp)
+target_link_libraries(test_types
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_types)

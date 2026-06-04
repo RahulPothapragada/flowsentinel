@@ -4,6 +4,15 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-009: PacketInfo design — trivially copyable, host byte order, IPv4-only v1
+
+- **Decision**: `PacketInfo` is a trivially-copyable POD-like struct holding source/dest IPv4 (host byte order), source/dest port, length, protocol enum, TCP flag bitmask, SCTP-INIT flag, and a `system_clock::time_point` timestamp. Total layout ≤ 64 bytes, enforced by `static_assert`. IPv6 support is deferred.
+- **Why trivially copyable**: detection may later read from capture through an SPSC ring buffer (DD-005, DD-008 escape hatch). A trivially copyable struct can travel through that buffer via `memcpy` without invoking constructors or allocators, which is the only design that meets the hot-path no-alloc rule.
+- **Why host byte order**: detectors compare `source_ip` against whitelist entries that came from config (already host-order after parsing). Keeping PacketInfo in host order avoids per-packet `ntohl` calls on the detection side; conversion happens once, in the decoder, at the boundary.
+- **Why one cache line**: hot-path code reads PacketInfo per packet at Mpps. Crossing a cache line would double memory bandwidth at line rate.
+- **Why IPv4-only for v1**: Jio is IPv6 dual-stack in production, so IPv6 support is required eventually — but baking IPv6 in now would either (a) double the struct size by carrying 16-byte addresses for every packet or (b) introduce a variant type that's harder to keep trivially copyable. We defer this to v2 with a planned migration path: `using IpAddr = std::variant<IpV4Addr, IpV6Addr>` or a tagged union sized at 16 bytes. The `IpV4Addr` alias today is the seam we'll change.
+- **Why a free `to_string(Protocol)`** returning `std::string_view`: it returns a compile-time literal, so it's allocation-free and hot-path safe (e.g. for adding the protocol name to a structured log line).
+
 ## DD-008: Hot-path / cold-path discipline at telecom rates
 
 This project will be integrated into Reliance Jio's production codebase and run against subscriber-scale traffic. The following rules apply to every module we write from here on. They are not aspirational — code that violates them does not ship.

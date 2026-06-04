@@ -12,6 +12,15 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-04 — Day 3 (Week 1, late evening)
+- Retrofit pass for Jio context on prior work: added DD-008 codifying hot-path vs cold-path rules (no allocs / no exceptions / bounded state / no blocking I/O on the hot path; allocs and exceptions fine on the cold path). Updated `architecture.md` with the same classification, plus an explicit Bounded State Policy section. Foundation and `config_manager` reviewed — both fine as-is (config_manager is cold path).
+- Wrote `core/types.hpp` (header-only): `PacketInfo` trivially-copyable struct, `Protocol` enum with IANA values, `TcpFlag` bitmask constants, `IpV4Addr` alias (host byte order), `Timestamp` alias (`system_clock::time_point`), inline `to_string(Protocol)` returning `std::string_view`.
+- `static_assert`s in the test file lock in two compile-time guarantees: `std::is_trivially_copyable_v<PacketInfo>` and `sizeof(PacketInfo) <= 64`. Any future field addition that breaks either fails the build before it can break the hot path.
+- 5 new GoogleTest cases (17 total now): default-init zeroes, to_string covers all protocol values, to_string handles bogus enum, TCP flag IANA values, TCP flag bitmask combine/test.
+- ADR DD-009 captures the design choices (trivially copyable, host byte order, IPv4-only for v1, IPv6 migration path).
+- Rewrote `SESSION_NOTES.md` with full handoff: commits to date, Jio context, production rules, daily workflow, modules done, pending modules, open design questions.
+- **Next**: `utils/sliding_window` (bounded time-windowed counter primitive reused by every detector) or `capture/packet_capture` (first module to touch the network). Lean toward sliding_window first since detectors depend on it and it's pure-data-structure (very testable, hot-path-safe).
+
 ## 2026-06-04 — Day 3 (Week 1, evening)
 - Learned this is a Jio-bound project — will be integrated into their production codebase at national/telecom scale. Adjusted production-grade rules accordingly (no allocs in hot path, no exceptions in capture/detect, bounded state with eviction, backpressure-never-block, dry-run mitigation mode).
 - Implemented `core/logger`: spdlog async mode, 8192-entry bounded queue, `overrun_oldest` overflow policy (drops oldest log lines under pressure rather than stalling the capture loop). Sinks: stdout + rotating file + syslog.
