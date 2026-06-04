@@ -1,0 +1,54 @@
+cmake_minimum_required(VERSION 3.22)
+project(flowsentinel
+    VERSION 0.1.0
+    DESCRIPTION "Linux network threat detection and automated mitigation daemon"
+    LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+endif()
+
+add_compile_options(
+    -Wall
+    -Wextra
+    -Wpedantic
+    -Wshadow
+    -Wconversion
+    -Wsign-conversion
+    -Wnon-virtual-dtor
+    -Wold-style-cast
+    -Wcast-align
+    -Woverloaded-virtual
+    -Wnull-dereference
+    -Wdouble-promotion
+    -Wformat=2
+    -Wunused
+    -Werror
+)
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+find_package(spdlog REQUIRED)
+find_package(nlohmann_json REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PCAP REQUIRED IMPORTED_TARGET libpcap)
+
+add_executable(flowsentinel src/main.cpp)
+target_include_directories(flowsentinel PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(flowsentinel
+    PRIVATE
+        spdlog::spdlog
+        nlohmann_json::nlohmann_json
+        PkgConfig::PCAP
+)
+
+enable_testing()
+add_subdirectory(tests)

@@ -1,0 +1,12 @@
+.git/
+build/
+cmake-build-*/
+logs/
+*.log
+.DS_Store
+.vscode/
+.idea/
+.cache/
+.ccache/
+SESSION_NOTES.md
+Internship_Project_Guide_Network_Threat_Detection.docx

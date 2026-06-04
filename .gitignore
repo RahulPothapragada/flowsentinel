@@ -20,3 +20,10 @@ logs/
 *.swo
 
 .DS_Store
+
+compile_commands.json
+.cache/
+.ccache/
+
+SESSION_NOTES.md
+Internship_Project_Guide_Network_Threat_Detection.docx
