@@ -1,0 +1,57 @@
+{
+  "capture": {
+    "interface": "eth0",
+    "snaplen": 65535,
+    "promiscuous": false,
+    "bpf_filter": "",
+    "read_timeout_ms": 100
+  },
+  "logging": {
+    "level": "info",
+    "file": "logs/flowsentinel.log",
+    "syslog": true
+  },
+  "detection": {
+    "icmp_flood": {
+      "enabled": true,
+      "threshold_pps": 200,
+      "window_seconds": 5
+    },
+    "syn_flood": {
+      "enabled": true,
+      "threshold_pps": 500,
+      "window_seconds": 5
+    },
+    "udp_flood": {
+      "enabled": true,
+      "threshold_pps": 800,
+      "window_seconds": 5
+    },
+    "sctp_flood": {
+      "enabled": true,
+      "threshold_pps": 100,
+      "window_seconds": 5
+    },
+    "traffic_anomaly": {
+      "enabled": true,
+      "packet_drop_threshold": 50,
+      "packet_error_threshold": 20,
+      "traffic_spike_multiplier": 5.0,
+      "conn_failure_threshold": 100,
+      "window_seconds": 10
+    }
+  },
+  "mitigation": {
+    "nft_table": "flowsentinel",
+    "nft_set": "blacklist_v4",
+    "block_duration_seconds": 300,
+    "whitelist": [
+      "127.0.0.1",
+      "192.168.1.1"
+    ]
+  },
+  "alerting": {
+    "json_output": "logs/alerts.jsonl",
+    "syslog_facility": "local0"
+  }
+}

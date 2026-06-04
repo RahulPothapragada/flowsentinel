@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libpcap-dev \
+            nftables \
+            libnftnl-dev \
+            libmnl-dev \
+            nlohmann-json3-dev \
+            libspdlog-dev \
+            libgtest-dev \
+            libgmock-dev \
+            clang-format \
+            clang-tidy
+
+      - name: Configure (Debug, Ninja, sanitizers)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  format-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format
+
+      - name: Check formatting
+        run: |
+          mapfile -t files < <(find src include tests \
+            -type f \( -name '*.cpp' -o -name '*.hpp' \) -size +0c)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No non-empty C++ files to format-check."
+            exit 0
+          fi
+          printf 'Checking: %s\n' "${files[@]}"
+          clang-format --dry-run --Werror "${files[@]}"

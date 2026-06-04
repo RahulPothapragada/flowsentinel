@@ -1,0 +1,47 @@
+# Design Decisions
+
+Lightweight ADR-style log. One decision per heading. Newest at the top.
+
+---
+
+## DD-005: Strict CMake warnings + sanitizers in Debug
+
+- **Decision**: Build with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wnon-virtual-dtor -Wold-style-cast -Wcast-align -Woverloaded-virtual -Wnull-dereference -Wdouble-promotion -Wformat=2 -Werror`. Debug builds additionally enable AddressSanitizer and UndefinedBehaviorSanitizer.
+- **Why**: Network code reads attacker-controlled bytes. Most subtle bugs (signed/unsigned mixing, integer truncation, uninitialized reads) are caught by `-Wconversion` + ASan/UBSan long before they hit a test case.
+- **Trade-off**: Some third-party headers may not pass these warnings. We use `target_link_libraries` against pre-built distro packages, so this hasn't bitten us yet.
+
+## DD-004: Dependencies via distro packages (apt), not vendored
+
+- **Decision**: Use Ubuntu 24.04's `libpcap-dev`, `nlohmann-json3-dev`, `libspdlog-dev`, `libgtest-dev`. No `FetchContent`, no submodules.
+- **Why**: Lower surface area, faster builds, no version drift between dev and CI. Distro versions on 24.04 (spdlog 1.12, nlohmann_json 3.11, gtest 1.14) are all recent enough.
+- **Reconsider when**: We hit a feature we need that requires a newer version.
+
+## DD-003: Docker-based dev environment
+
+- **Decision**: All development happens inside an Ubuntu 24.04 container defined in `Dockerfile` and `docker-compose.yml`. No host toolchain.
+- **Why**: Project uses `libpcap` and `nftables` — both Linux-only. The Mac dev host can't run either natively. Container also guarantees parity between local dev and CI.
+- **Trade-off**: Slight friction (must `docker compose exec` for every command). Accepted in exchange for environment reproducibility.
+
+## DD-002: C++17 baseline
+
+- **Decision**: Use C++17. No C++20/23 features even if compiler supports them.
+- **Why**: Mentor's guide requires C++11 or later. C++17 is the sweet spot — `std::optional`, structured bindings, `if constexpr`, `std::filesystem` — all of which we'll use. C++20 modules and concepts would add toolchain risk without proportionate benefit for a single daemon binary.
+
+## DD-001: nftables over iptables
+
+- **Decision**: Use nftables exclusively for blacklist enforcement.
+- **Why**: nftables sets support per-element timeouts natively (`timeout 300s`). With iptables we'd have to track expiry ourselves in userspace and remove rules on a timer — strictly more code and more failure modes.
+
+---
+
+## How to add a new entry
+
+Append a new section at the **top** of this file (newest first). Use the format:
+
+```
+## DD-NNN: Short title
+
+- **Decision**: What we chose.
+- **Why**: The reasoning, including alternatives considered.
+- **Trade-off** / **Reconsider when**: When this choice might become wrong.
+```
