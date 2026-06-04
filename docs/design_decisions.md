@@ -4,6 +4,32 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-008: Hot-path / cold-path discipline at telecom rates
+
+This project will be integrated into Reliance Jio's production codebase and run against subscriber-scale traffic. The following rules apply to every module we write from here on. They are not aspirational — code that violates them does not ship.
+
+### Hot path (everything from libpcap callback through detection decision)
+
+- **No heap allocations.** No `new`, no `make_shared`, no `std::string` construction, no `std::map`/`std::unordered_map` insert. Pre-allocate at startup; reuse buffers; prefer value types and small POD-like structs.
+- **No exceptions.** Errors flow through return codes or `std::optional`/`tl::expected`-style values. Exception throwing in the packet path costs hundreds of nanoseconds per throw and inflates code size; both are unacceptable at Mpps.
+- **No unbounded data structures.** Every map/set keyed by an attacker-controlled value (source IP, flow tuple, port) gets a hard cap with an eviction policy. Otherwise a single source spraying unique tuples can OOM the daemon — the same failure mode we exist to prevent.
+- **No blocking I/O.** Logs go to the async queue (overrun_oldest, DD-007). Metrics are atomics. nftables writes happen on a separate dispatch path with their own backpressure.
+
+### Cold path (config load, daemon init, periodic admin)
+
+- Allocations and exceptions are fine. Code clarity wins.
+- One-time failures should be loud (throw `ConfigError`, fail-fast, exit non-zero with a clear message).
+
+### Cross-cutting
+
+- **Backpressure never blocks.** If a downstream stage can't keep up, drop oldest events; never stall the producer. Stalling the capture loop converts log pressure into dropped packets, which is exactly the symptom we are trying to alert on.
+- **Mitigation has a dry-run mode.** Detection emits "would block X for Y seconds" decisions to logs and metrics before any nftables write is performed. Dry-run vs. enforce is a runtime config switch. This is how we validate threshold tuning on real traffic without risking false-positive blocks of legitimate subscribers.
+- **False positive cost is asymmetric.** Blocking a /24 by mistake = thousands of real customers offline. Detector defaults must be conservative; every threshold change is reviewed against the dry-run logs first.
+
+### How to apply
+
+When writing a new module, name which path each function belongs to in its header doc comment. If a function is on the hot path, the no-alloc / no-exception rules are enforced. If you can't keep them, escalate the design before implementing.
+
 ## DD-007: Async logging with bounded queue and overrun-oldest overflow
 
 - **Decision**: The logger uses spdlog's async mode with a fixed-size thread-pool queue (8192 entries, 1 worker thread) and `overrun_oldest` overflow policy. When the queue is full, the OLDEST queued log message is discarded, not the producer.

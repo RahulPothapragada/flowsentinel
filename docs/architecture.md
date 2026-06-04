@@ -44,9 +44,37 @@ Each stage has one responsibility and does not know the internals of any other s
 - **Detection → Threshold Manager**: detector reports an observation (src IP, event type, timestamp). Threshold manager owns the rate logic.
 - **Threshold Manager → Action**: when a threshold trips, a single `Alert` value is emitted. The action stage decides what to do (block, log, alert) based on config.
 
+## Hot Path vs Cold Path
+
+This project runs against telecom-scale traffic (Reliance Jio integration target). Code is classified into two paths with very different rules. See `docs/design_decisions.md` DD-008 for the full rule set.
+
+**Hot path** — everything reached from the libpcap callback through detection:
+- No heap allocations. Pre-allocate at startup; reuse buffers.
+- No exceptions. Errors return `std::optional` or status codes.
+- No unbounded state. Every map keyed by source IP / flow tuple has a hard cap with eviction.
+- No blocking I/O. Logs go to the async queue (DD-007); metrics are atomics.
+
+**Cold path** — config load, daemon init, signal handlers, periodic admin tasks:
+- Allocations and exceptions are fine.
+- Failures should be loud and fail-fast.
+
+Every module's header doc must name which path each function belongs to. Functions on the hot path are reviewed against the hot-path rules; functions on the cold path are not.
+
 ## Threading Model
 
 Initial design is single-threaded: one capture loop drives everything synchronously. If profiling later shows the decode/detect path can't keep up with line rate, a single-producer/single-consumer ring buffer between capture and detection is the planned escape hatch — not earlier.
+
+The logger is the one exception today: it already runs on a separate spdlog worker thread with a bounded queue and overrun-oldest overflow (DD-007), so the capture thread is never blocked by disk or syslog I/O.
+
+## Bounded State Policy
+
+Any data structure whose key space is influenced by network input — source IP maps, flow tables, per-attacker rate counters — must declare:
+
+1. A hard maximum cardinality (configurable, sane default).
+2. An eviction policy when full (LRU by default).
+3. A counter for "evictions per second" exported as a metric.
+
+If an attacker can grow the map without bound, we have built a memory-exhaustion vulnerability into the daemon whose purpose is to *defend against* such attacks. This rule is non-negotiable on the hot path.
 
 ## Why nftables and not iptables
 
