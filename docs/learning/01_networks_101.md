@@ -1,6 +1,11 @@
 # 01 — Networks 101
 
 > Read time: ~25 minutes. Prerequisite: none.
+>
+> **Files to keep open alongside this doc:**
+> - `src/decoder/protocol_decoder.cpp` — the unwrapping pipeline in code form
+> - `include/flowsentinel/core/types.hpp` — `PacketInfo` (line 54) and the flat-across-L3-and-L4 view
+> - `include/flowsentinel/utils/sliding_window.hpp` — the "count per time window" primitive used for flood detection
 
 ## What is a network, actually
 
@@ -97,12 +102,17 @@ Ethernet wraps the packet (adds source/dest MAC + ethertype):
 
 That's what goes out on the wire. The other end reads it back from the bottom up — Ethernet driver strips the Ethernet header, the kernel's IP stack strips the IP header, the kernel's TCP stack strips the TCP header and reassembles segments into a stream, and finally your application reads the HTTP bytes.
 
-**FlowSentinel decodes this exact stack.** Open `src/decoder/protocol_decoder.cpp`. Notice the order:
-1. Bounds-check Ethernet header (14 bytes).
-2. Bounds-check IPv4 header (20+ bytes).
-3. Based on `ip.protocol`, dispatch to TCP / UDP / ICMP / SCTP parser.
+**FlowSentinel decodes this exact stack.**
 
-The decoder is reading the same picture, top to bottom. Re-read those 30 lines now — they should make a lot more sense.
+> **📁 Open `src/decoder/protocol_decoder.cpp:25-103`**
+>
+> The `decode()` function unwraps the picture above, top to bottom:
+> - **Lines 27–35** — Ethernet: bounds-check 14 bytes, read the ethertype at offset 12, reject anything that isn't IPv4 (`0x0800`).
+> - **Lines 37–43** — IPv4: advance the pointer 14 bytes past Ethernet, call `parse_ipv4()` which extracts source/dest IP and the protocol number.
+> - **Lines 51–53** — Advance the pointer past the IP header to the transport layer.
+> - **Lines 55–102** — Dispatch on `ip.protocol`: 1 → ICMP, 6 → TCP, 17 → UDP, 132 → SCTP. Each branch calls the corresponding `parse_*()` and fills `pi` with whatever that protocol exposes.
+>
+> Re-read those 80 lines now. The encapsulation picture above maps line-by-line to this code.
 
 ## The vocabulary that trips everyone up
 
@@ -118,7 +128,11 @@ People use the word "packet" loosely. Here's the strict version. It matters when
 
 In casual conversation people say "packet" to mean "unit of data going across the network at any layer." That's fine — but when reading specs or someone's bug report, "packet" technically means the L3 thing.
 
-`PacketInfo` in our codebase is L4-level information (ports, TCP flags) attached to L3 information (source IP). It's a flat view across L3 and L4 because that's what flood detection needs.
+> **📁 Open `include/flowsentinel/core/types.hpp:54-64`**
+>
+> `PacketInfo` is our flat view across L3 and L4 — it carries both the IP-layer fields (`source_ip`, `dest_ip`, `length`) and the transport-layer fields (`source_port`, `dest_port`, `tcp_flags`, `sctp_has_init`). That's deliberate: flood detection cares about source IP (L3) *and* TCP SYN flag (L4) at the same time, so collapsing them into one struct lets detectors do their job without traversing multiple structs per packet.
+>
+> Notice the field ordering (lines 55–63) is largest-to-smallest. That's not aesthetic — it minimises struct padding so `sizeof(PacketInfo) <= 64 bytes` (the static_assert in `tests/test_types.cpp` enforces this). Sixty-four bytes is a single CPU cache line. Reading one PacketInfo costs one cache miss at most.
 
 ## Bandwidth, latency, throughput — distinguish these or get burned in interviews
 
@@ -138,7 +152,15 @@ A SYN flood is just *a lot of Ethernet frames carrying IP packets carrying TCP s
 
 That's exactly why our detection strategy works: count packets-per-source over a time window, and if a single source exceeds the threshold, decide it's an attack.
 
-Open `include/flowsentinel/utils/sliding_window.hpp`. That class is literally the data structure that implements "count packets-per-source over a time window."
+> **📁 Open `include/flowsentinel/utils/sliding_window.hpp` and `src/utils/sliding_window.cpp`**
+>
+> `SlidingWindow` is literally the data structure that implements "count packets-per-source over a time window." Read it as:
+> - **`hpp:43-44`** — `record(now)` adds one event at time `now`. Used per packet.
+> - **`hpp:49-50`** — `rate_per_second(now)` returns the current rate over the window. Detectors compare this to the threshold.
+> - **`hpp:66-73`** — the storage is a fixed-size `std::array` of `uint32_t` bucket counters. No heap, no growth — bounded memory per source.
+> - **`cpp:28-50`** — the `advance()` function ages out expired buckets when time has moved forward. This is the core of "sliding."
+>
+> The whole class is ~80 lines of code that ages buckets and sums counters. That's enough to detect every flood class in the project.
 
 ## Common confusions you'll see, with the truth
 
@@ -154,12 +176,40 @@ ICMP is the diagnostic and error-reporting protocol of IP. Ping (echo request / 
 **"IPv6 is just IPv4 with bigger addresses."**
 Mostly false. The header is completely different. NAT is largely absent. Address auto-configuration is different. Fragmentation works differently. We deferred IPv6 in FlowSentinel (DD-009) because adding it later is a contained change but supporting both from day 1 would double our struct size.
 
+## Trace exercise — follow a packet through the code
+
+1. Open `tests/system/make_test_pcap.cpp:22-34`. This is a hand-written 42-byte Ethernet+IPv4+ICMP-echo packet. Identify *by eye*:
+   - The dst MAC (bytes 0–5)
+   - The src MAC (bytes 6–11)
+   - The ethertype (bytes 12–13) — what value should it be for IPv4? Confirm.
+   - The IPv4 version+IHL byte (byte 14)
+   - The IP protocol number (byte 23) — what value should it be for ICMP? Confirm.
+   - The source IP (bytes 26–29)
+   - The dest IP (bytes 30–33)
+
+2. Open `src/decoder/protocol_decoder.cpp:25-103`. Mentally run the `decode()` function with `data` pointing at the byte array from step 1 and `cap_len = 42`.
+   - Line 28: `42 < 14` — false, continue.
+   - Line 31: read bytes 12–13. What value?
+   - Line 32: matches `0x0800`, so don't return.
+   - Line 41: call `parse_ipv4(data + 14, 28, ...)`.
+
+3. Open `include/flowsentinel/decoder/ip_header.hpp:26-48`. Run `parse_ipv4()` in your head against the IP bytes (positions 14–33 of the original buffer).
+   - Line 31: `data[0]` = `0x45`. `version = 4`, `ihl = 5`.
+   - Line 37: `header_length = 20`.
+   - Line 44: `data[9]` = `0x01` = ICMP.
+   - Lines 45–46: read the source and dest IPs as big-endian 32-bit values.
+
+4. Back in `protocol_decoder.cpp`, line 56: `ip.protocol == kIpProtoIcmp` (1) → enter the ICMP branch. Line 58: call `parse_icmp(data + 14 + 20, 8, ...)`.
+
+If you can do this trace without looking at the doc, you have internalised the encapsulation picture.
+
 ## You should now be able to
 
 - Explain what the OSI 7-layer model is *for* (a shared vocabulary, not a literal implementation).
 - Draw the encapsulation picture (Eth → IP → TCP/UDP → app data) from memory.
 - Tell someone confidently the difference between a frame, a packet, a segment, and a datagram.
 - Explain why "1 Gbps link" doesn't mean "1 Gbps of useful data per TCP connection."
-- Point at our `decoder/protocol_decoder.cpp` and narrate it as "stripping headers in order, bounds-checking each layer."
+- Point at our `decoder/protocol_decoder.cpp` and narrate it line-by-line as "stripping headers in order, bounds-checking each layer."
+- Walk through the trace exercise above without looking at the answers.
 
 Next: [02 — Layer 2 & 3: Ethernet, IP, ICMP](02_layer_2_and_3.md), where we go byte-by-byte through the actual headers our decoder parses.

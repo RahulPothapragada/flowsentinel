@@ -1,6 +1,13 @@
 # 03 — TCP & UDP
 
 > Read time: ~35 minutes. Prerequisite: [02 — Layer 2 & 3](02_layer_2_and_3.md).
+>
+> **Files to keep open alongside this doc:**
+> - `include/flowsentinel/decoder/tcp_header.hpp` — `parse_tcp()` (lines 22–31)
+> - `include/flowsentinel/decoder/udp_header.hpp` — `parse_udp()` (lines 17–25)
+> - `include/flowsentinel/core/types.hpp` — `TcpFlag` namespace (lines 33–42) and the SYN-only example comment (line 32)
+> - `tests/test_types.cpp` — the `TcpFlagsCombineAndTestAsBitmask` test for the masks
+> - `include/flowsentinel/detection/icmp_flood.hpp` — the per-source SlidingWindow pattern that SYN flood will reuse
 
 The transport layer. The first place where applications speak to each other — not just hosts. Where the famous SYN flood lives, why TCP is "reliable," why UDP exists at all.
 
@@ -46,16 +53,22 @@ Fields you need to know:
 - **Window** (2 bytes) — flow control. "I can receive this many more bytes before you must wait for me to ACK."
 - **Checksum / Urgent / Options** — we don't use these.
 
-Our decoder:
-
-```cpp
-// include/flowsentinel/decoder/tcp_header.hpp
-out.source_port = read_u16_be(data + 0);
-out.dest_port   = read_u16_be(data + 2);
-out.flags       = data[13];
-```
-
-Three field extractions, that's it. We don't track sequence numbers because flood detection doesn't need them — we count *packets per source*, not bytes per stream.
+> **📁 Open `include/flowsentinel/decoder/tcp_header.hpp:22-31`**
+>
+> ```cpp
+> inline bool parse_tcp(const std::uint8_t* data, std::size_t available,
+>                       TcpHeaderView& out) noexcept {
+>     if (available < kTcpMinHeaderLen) return false;   // 20 bytes
+>     out.source_port = read_u16_be(data + 0);          // bytes 0-1
+>     out.dest_port   = read_u16_be(data + 2);          // bytes 2-3
+>     out.flags       = data[13];                       // byte 13 is the flags byte
+>     return true;
+> }
+> ```
+>
+> Three field extractions, that's it. We don't track sequence numbers because flood detection doesn't need them — we count *packets per source*, not bytes per stream. The window field is for kernels doing connection management; we're not in that business.
+>
+> The flag byte (byte 13) is stored whole and tested by detectors using bitwise AND against the constants in `TcpFlag` namespace. Compare to `parse_ipv4()` which extracts 5 fields out of the 20-byte header — we read fewer of TCP's fields because most are irrelevant to "is this a SYN flood?"
 
 ### The 8 TCP flags
 
@@ -79,14 +92,26 @@ Combinations carry meaning:
 - **ACK** (no SYN, no FIN) = normal data segment.
 - **FIN+ACK** = graceful close.
 
-Our test for SYN-flood detection:
-```cpp
-if ((pi.tcp_flags & (TcpFlag::kSyn | TcpFlag::kAck)) == TcpFlag::kSyn) {
-    // it's a SYN with no ACK — handshake initiator
-}
-```
-
-You'll see this exact pattern in `test_types.cpp:TcpFlagsCombineAndTestAsBitmask`.
+> **📁 Open `include/flowsentinel/core/types.hpp:33-42`**
+>
+> The `TcpFlag` namespace defines each flag as a `constexpr uint8_t` with the IANA-assigned bit value. Tests use these constants — never the raw hex.
+>
+> Our test pattern for SYN-flood detection (taken from the comment on line 32):
+>
+> ```cpp
+> if ((pi.tcp_flags & (TcpFlag::kSyn | TcpFlag::kAck)) == TcpFlag::kSyn) {
+>     // it's a SYN with no ACK — handshake initiator
+> }
+> ```
+>
+> Read this carefully:
+> - `(TcpFlag::kSyn | TcpFlag::kAck)` builds a mask covering just those two bits.
+> - `pi.tcp_flags & mask` zeroes out all the other flag bits.
+> - Comparing to `TcpFlag::kSyn` confirms SYN is set AND ACK is not.
+>
+> A simpler check like `(pi.tcp_flags & TcpFlag::kSyn) != 0` would also catch SYN-ACK packets (the server's response to a real connection), which would create false positives in SYN-flood detection. The mask-and-compare pattern excludes them.
+>
+> **📁 Open `tests/test_types.cpp:58-68`** — the `TcpFlagsCombineAndTestAsBitmask` test runs this exact logic against synthetic flag bytes and asserts on the result. You'll write very similar code in the SYN flood detector when we build it.
 
 ### The 3-way handshake
 
@@ -120,6 +145,18 @@ A SYN flood sends thousands or millions of SYN packets per second, often with **
 The classic mitigation is **SYN cookies** (the server encodes the connection state into the sequence number it returns, so it can recreate the state on receipt of the final ACK without keeping a slot in the meantime). Linux enables them automatically under load. But cookies still consume CPU.
 
 A volumetric component remains: even if cookies prevent the backlog from filling, the sheer bandwidth of incoming SYN packets can saturate the link. That's what we detect: rate-per-source crosses threshold → alert → tell nftables to block that source. Note: source-based blocking only works if the source IP is real, not spoofed. Modern SYN floods often *don't* spoof because reflection/amplification attacks (which require real source addresses to receive replies — but the attacker isn't the source there) and BCP38 ingress filtering have made spoofing harder.
+
+> **📁 Open `include/flowsentinel/detection/icmp_flood.hpp` and `src/detection/icmp_flood.cpp`**
+>
+> The SYN-flood detector (when we build it) will look almost identical. Read these files now and note the pattern that will repeat:
+> - `hpp:35-37` — constructor stores `threshold_pps`, `window`, `max_tracked_sources` from config.
+> - `hpp:60-66` — per-source state is a `SourceState` containing a SlidingWindow + an `is_alerting` bool (for edge-triggered alerts).
+> - `hpp:72` — map from source IP to that state, with a hard cap.
+> - `cpp:14-17` — match the protocol on entry (`if (pi.protocol != kIcmp) return nullopt`); SYN flood will match TCP + check the SYN-only flag mask.
+> - `cpp:33-37` — record the event into the per-source window and read the rate.
+> - `cpp:39-61` — edge-triggered alert: emit once on upward crossing, suppress while sustained, re-arm when the rate drops below threshold.
+>
+> When we build SYN flood (next session after the learning curriculum), the only differences will be the protocol match (`pi.protocol == kTcp && (pi.tcp_flags & (TcpFlag::kSyn|TcpFlag::kAck)) == TcpFlag::kSyn`) and a different config field. Everything else is the same. That's the value of getting one detector right — the rest mostly write themselves.
 
 ### TCP state machine (in 30 seconds)
 
@@ -159,17 +196,21 @@ UDP is **datagram-oriented, unreliable, connectionless**. You send a packet; it 
 
 That's the whole thing. 8 bytes. Compare to TCP's 20+ bytes.
 
-Our parser:
-
-```cpp
-// include/flowsentinel/decoder/udp_header.hpp
-if (available < kUdpHeaderLen) return false;     // 8 bytes
-out.source_port = read_u16_be(data + 0);
-out.dest_port   = read_u16_be(data + 2);
-return true;
-```
-
-Three lines. Compare to TCP's three. The simplicity of UDP shows in the parser size.
+> **📁 Open `include/flowsentinel/decoder/udp_header.hpp:17-25`**
+>
+> ```cpp
+> inline bool parse_udp(const std::uint8_t* data, std::size_t available,
+>                       UdpHeaderView& out) noexcept {
+>     if (available < kUdpHeaderLen) return false;     // 8 bytes
+>     out.source_port = read_u16_be(data + 0);
+>     out.dest_port   = read_u16_be(data + 2);
+>     return true;
+> }
+> ```
+>
+> Three lines. Compare to TCP's three. The simplicity of UDP shows in the parser size.
+>
+> Note we don't read the length field (bytes 4–5) or checksum (bytes 6–7). The IP `total_length` already tells us the wire size; the UDP length is redundant. The checksum we trust the network card to have validated.
 
 ### When UDP is the right choice
 
@@ -220,14 +261,33 @@ A server under SYN flood pressure can run out of free ephemeral ports if it's al
 
 **"SYN floods don't work against modern Linux."** Partially true. SYN cookies prevent backlog exhaustion. But the volumetric component (link saturation) and the CPU cost of cookie generation still hurt. And TCP RST flood (sending RSTs against random connections to break them) is a related variant.
 
+## Trace exercise — build a SYN-flood detector in your head
+
+You won't write the code yet (that's a later task), but you should be able to *describe* it.
+
+1. Open `include/flowsentinel/detection/icmp_flood.hpp:31-78` and `src/detection/icmp_flood.cpp` side-by-side. Read them top-to-bottom.
+
+2. Now imagine a new file `include/flowsentinel/detection/syn_flood.hpp`. What changes?
+   - Class name: `SynFloodDetector`.
+   - `name()` returns `"syn_flood"` instead of `"icmp_flood"`.
+   - Everything else stays identical.
+
+3. Imagine `src/detection/syn_flood.cpp`. What changes from `icmp_flood.cpp`?
+   - Line 15: instead of `pi.protocol != kIcmp`, you want both `pi.protocol != kTcp` AND `(pi.tcp_flags & (TcpFlag::kSyn|TcpFlag::kAck)) != TcpFlag::kSyn`. Either condition true → return nullopt.
+   - The Alert's `detector_protocol` becomes `Protocol::kTcp` instead of `kIcmp`.
+   - Everything else stays identical — same SlidingWindow, same edge-triggered logic, same bounded source map.
+
+4. The fact that you can describe this without writing a single line is the point. **Every detector in the project will follow the same shape.** The interesting work was getting the first one right; the rest are a copy-and-substitute job. That's good engineering.
+
 ## You should now be able to
 
 - Draw the TCP and UDP headers from memory.
 - Explain the 3-way handshake to a non-engineer.
 - Explain *exactly* why a SYN flood breaks a server, in mechanistic terms (allocation + queue + cookies).
 - Tell someone the difference between flow control and congestion control.
-- Defend our choice to use `pi.tcp_flags` as a byte and test with `TcpFlag::kSyn` masks, instead of, say, parsing individual booleans.
+- Defend our choice to use `pi.tcp_flags` as a byte and test with `TcpFlag::kSyn` masks, instead of, say, parsing individual booleans. (Bonus: cite `test_types.cpp:58-68` as the test that locks it in.)
 - Walk through `tcp_header.hpp` and `udp_header.hpp` and narrate what every line does and why.
 - Explain why HTTP/3 went to UDP, in terms of TCP's handshake cost.
+- Describe the structure of the SYN flood detector you'd write, citing `icmp_flood.hpp` and `icmp_flood.cpp` as the template.
 
 Next: [04 — SCTP](04_sctp.md), the protocol everyone outside telecom forgets exists — and the one your mentor specifically put on the requirement list.
