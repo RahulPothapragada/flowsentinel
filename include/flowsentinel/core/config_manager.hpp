@@ -1,11 +1,11 @@
 #pragma once
 
-#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-namespace flowsentinel::core {
+namespace flowsentinel {
+namespace core {
 
 struct CaptureConfig {
     std::string interface;
@@ -73,6 +73,7 @@ class ConfigError : public std::runtime_error {
 
 // Load and validate a FlowSentinel config from a JSON file.
 // Throws ConfigError on any parse, structural, or value-range failure.
-Config load_config(const std::filesystem::path& path);
+Config load_config(const std::string& path);
 
-}  // namespace flowsentinel::core
+}  // namespace core
+}  // namespace flowsentinel

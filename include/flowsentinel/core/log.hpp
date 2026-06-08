@@ -13,7 +13,8 @@
 //
 // Compile-time format-string checking is preserved by forwarding through
 // spdlog::format_string_t.
-namespace flowsentinel::log {
+namespace flowsentinel {
+namespace log {
 
 template <typename... Args>
 inline void trace(spdlog::format_string_t<Args...> fmt, Args&&... args) {
@@ -40,4 +41,5 @@ inline void error(spdlog::format_string_t<Args...> fmt, Args&&... args) {
     spdlog::error(fmt, std::forward<Args>(args)...);
 }
 
-}  // namespace flowsentinel::log
+}  // namespace log
+}  // namespace flowsentinel

@@ -2,16 +2,17 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 
 #include "flowsentinel/core/types.hpp"
 
-namespace flowsentinel::decoder {
+namespace flowsentinel {
+namespace decoder {
 
 // Decode a captured Ethernet frame into a PacketInfo.
 //
-// Returns std::nullopt on any failure — the caller should treat that as
-// "malformed packet, drop it". Failures include:
+// On success, fills `out` and returns true. On any failure returns false
+// (the caller should treat the packet as malformed and drop it). `out`
+// is only touched on success. Failure modes include:
 //   - frame too short for an Ethernet header
 //   - non-IPv4 ethertype (IPv6, ARP, VLAN — not yet handled)
 //   - IPv4 header malformed, wrong version, or shorter than declared
@@ -22,7 +23,12 @@ namespace flowsentinel::decoder {
 //
 // `cap_len` is the number of bytes actually captured (as reported by
 // libpcap), not the wire length — buffer access never goes past it.
-std::optional<core::PacketInfo> decode(const core::Timestamp& ts, const std::uint8_t* data,
-                                       std::size_t cap_len) noexcept;
+//
+// bool + out-param style instead of std::optional because C++11
+// doesn't have std::optional, and we already use this pattern for
+// parse_ipv4 / parse_tcp / etc.
+bool decode(const core::Timestamp& ts, const std::uint8_t* data, std::size_t cap_len,
+            core::PacketInfo& out) noexcept;
 
-}  // namespace flowsentinel::decoder
+}  // namespace decoder
+}  // namespace flowsentinel

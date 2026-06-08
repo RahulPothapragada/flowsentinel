@@ -14,7 +14,7 @@ namespace TcpFlag = flowsentinel::core::TcpFlag;
 
 namespace {
 
-constexpr Timestamp kTs = Timestamp{};
+const Timestamp kTs = Timestamp{};
 
 // Build an Ethernet + IPv4 frame wrapping the given transport payload.
 // version=4, IHL=5, protocol=`ip_proto`, src=192.168.1.50, dst=192.168.1.10.
@@ -47,6 +47,12 @@ constexpr std::uint8_t kProtoUdp = 17;
 constexpr std::uint8_t kProtoSctp = 132;
 constexpr std::uint8_t kProtoGre = 47;
 
+// Helper: decode and return a populated PacketInfo on success.
+// Tests use EXPECT_TRUE(try_decode(frame, &out)) to mean "decoder succeeded".
+bool try_decode(const std::vector<std::uint8_t>& frame, PacketInfo& out) {
+    return decode(kTs, frame.data(), frame.size(), out);
+}
+
 }  // namespace
 
 // ---------- Happy paths ----------
@@ -58,14 +64,13 @@ TEST(Decoder, DecodesIcmpEchoRequest) {
         0x00, 0x01, 0x00, 0x01,  // ident, sequence
     };
     auto frame = build_eth_ipv4(kProtoIcmp, icmp_payload);
-    auto result = decode(kTs, frame.data(), frame.size());
-
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->protocol, Protocol::kIcmp);
-    EXPECT_EQ(result->source_ip, 0xC0A80132u);
-    EXPECT_EQ(result->dest_ip, 0xC0A8010Au);
-    EXPECT_EQ(result->length, 28u);  // IP total length = 20 IP + 8 ICMP
-    EXPECT_EQ(result->tcp_flags, 0u);
+    PacketInfo pi;
+    ASSERT_TRUE(try_decode(frame, pi));
+    EXPECT_EQ(pi.protocol, Protocol::kIcmp);
+    EXPECT_EQ(pi.source_ip, 0xC0A80132u);
+    EXPECT_EQ(pi.dest_ip, 0xC0A8010Au);
+    EXPECT_EQ(pi.length, 28u);  // IP total length = 20 IP + 8 ICMP
+    EXPECT_EQ(pi.tcp_flags, 0u);
 }
 
 TEST(Decoder, DecodesTcpSynPacket) {
@@ -76,14 +81,13 @@ TEST(Decoder, DecodesTcpSynPacket) {
     tcp_payload[3] = 0x50;   // dest port = 80
     tcp_payload[13] = 0x02;  // SYN only
     auto frame = build_eth_ipv4(kProtoTcp, tcp_payload);
-    auto result = decode(kTs, frame.data(), frame.size());
-
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->protocol, Protocol::kTcp);
-    EXPECT_EQ(result->source_port, 0x1234u);
-    EXPECT_EQ(result->dest_port, 80u);
-    EXPECT_EQ(result->tcp_flags & TcpFlag::kSyn, TcpFlag::kSyn);
-    EXPECT_EQ(result->tcp_flags & TcpFlag::kAck, 0);
+    PacketInfo pi;
+    ASSERT_TRUE(try_decode(frame, pi));
+    EXPECT_EQ(pi.protocol, Protocol::kTcp);
+    EXPECT_EQ(pi.source_port, 0x1234u);
+    EXPECT_EQ(pi.dest_port, 80u);
+    EXPECT_EQ(pi.tcp_flags & TcpFlag::kSyn, TcpFlag::kSyn);
+    EXPECT_EQ(pi.tcp_flags & TcpFlag::kAck, 0);
 }
 
 TEST(Decoder, DecodesUdpPacket) {
@@ -94,12 +98,11 @@ TEST(Decoder, DecodesUdpPacket) {
         0x00, 0x00,  // checksum
     };
     auto frame = build_eth_ipv4(kProtoUdp, udp_payload);
-    auto result = decode(kTs, frame.data(), frame.size());
-
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->protocol, Protocol::kUdp);
-    EXPECT_EQ(result->source_port, 0xABCDu);
-    EXPECT_EQ(result->dest_port, 53u);
+    PacketInfo pi;
+    ASSERT_TRUE(try_decode(frame, pi));
+    EXPECT_EQ(pi.protocol, Protocol::kUdp);
+    EXPECT_EQ(pi.source_port, 0xABCDu);
+    EXPECT_EQ(pi.dest_port, 53u);
 }
 
 TEST(Decoder, DecodesSctpWithInitChunk) {
@@ -129,13 +132,12 @@ TEST(Decoder, DecodesSctpWithInitChunk) {
         0xef,
     };
     auto frame = build_eth_ipv4(kProtoSctp, sctp_payload);
-    auto result = decode(kTs, frame.data(), frame.size());
-
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->protocol, Protocol::kSctp);
-    EXPECT_EQ(result->source_port, 0x1000u);
-    EXPECT_EQ(result->dest_port, 0x0050u);
-    EXPECT_TRUE(result->sctp_has_init);
+    PacketInfo pi;
+    ASSERT_TRUE(try_decode(frame, pi));
+    EXPECT_EQ(pi.protocol, Protocol::kSctp);
+    EXPECT_EQ(pi.source_port, 0x1000u);
+    EXPECT_EQ(pi.dest_port, 0x0050u);
+    EXPECT_TRUE(pi.sctp_has_init);
 }
 
 TEST(Decoder, DecodesSctpWithDataChunkNotInit) {
@@ -159,33 +161,32 @@ TEST(Decoder, DecodesSctpWithDataChunkNotInit) {
         0x10,
     };
     auto frame = build_eth_ipv4(kProtoSctp, sctp_payload);
-    auto result = decode(kTs, frame.data(), frame.size());
-
-    ASSERT_TRUE(result.has_value());
-    EXPECT_FALSE(result->sctp_has_init);
+    PacketInfo pi;
+    ASSERT_TRUE(try_decode(frame, pi));
+    EXPECT_FALSE(pi.sctp_has_init);
 }
 
 TEST(Decoder, UnknownIpProtocolStillProducesPacketInfo) {
     // GRE (47) — we recognise the IP layer and emit kUnknown.
     std::vector<std::uint8_t> gre_payload(20, 0);
     auto frame = build_eth_ipv4(kProtoGre, gre_payload);
-    auto result = decode(kTs, frame.data(), frame.size());
-
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->protocol, Protocol::kUnknown);
-    EXPECT_EQ(result->source_ip, 0xC0A80132u);
+    PacketInfo pi;
+    ASSERT_TRUE(try_decode(frame, pi));
+    EXPECT_EQ(pi.protocol, Protocol::kUnknown);
+    EXPECT_EQ(pi.source_ip, 0xC0A80132u);
 }
 
 // ---------- Bounds-fail paths ----------
 
 TEST(Decoder, RejectsEmptyBuffer) {
-    auto result = decode(kTs, nullptr, 0);
-    EXPECT_FALSE(result.has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(decode(kTs, nullptr, 0, pi));
 }
 
 TEST(Decoder, RejectsTooShortForEthernet) {
     std::vector<std::uint8_t> frame(13, 0);
-    EXPECT_FALSE(decode(kTs, frame.data(), frame.size()).has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(try_decode(frame, pi));
 }
 
 TEST(Decoder, RejectsNonIPv4Ethertype) {
@@ -193,7 +194,8 @@ TEST(Decoder, RejectsNonIPv4Ethertype) {
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x86, 0xdd,  // IPv6
     };
     frame.resize(60, 0);
-    EXPECT_FALSE(decode(kTs, frame.data(), frame.size()).has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(try_decode(frame, pi));
 }
 
 TEST(Decoder, RejectsTruncatedIpv4Header) {
@@ -205,49 +207,56 @@ TEST(Decoder, RejectsTruncatedIpv4Header) {
             0x45, 0x00, 0x00, 0x20, 0x00, 0x01, 0x00, 0x00,
             0x40, 0x01, 0x00, 0x00, 0xc0, 0xa8, 0x01,
         };
-    EXPECT_FALSE(decode(kTs, frame.data(), frame.size()).has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(try_decode(frame, pi));
 }
 
 TEST(Decoder, RejectsBadIpVersion) {
     auto frame = build_eth_ipv4(kProtoIcmp, std::vector<std::uint8_t>(8, 0));
     frame[14] = 0x65;  // version=6, ihl=5
-    EXPECT_FALSE(decode(kTs, frame.data(), frame.size()).has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(try_decode(frame, pi));
 }
 
 TEST(Decoder, RejectsImpossibleIhl) {
     auto frame = build_eth_ipv4(kProtoIcmp, std::vector<std::uint8_t>(8, 0));
     frame[14] = 0x44;  // version=4, ihl=4 (less than minimum 5)
-    EXPECT_FALSE(decode(kTs, frame.data(), frame.size()).has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(try_decode(frame, pi));
 }
 
 TEST(Decoder, RejectsTruncatedTcp) {
     // Build with 19 bytes of TCP — minimum is 20.
     auto frame = build_eth_ipv4(kProtoTcp, std::vector<std::uint8_t>(19, 0));
-    EXPECT_FALSE(decode(kTs, frame.data(), frame.size()).has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(try_decode(frame, pi));
 }
 
 TEST(Decoder, RejectsTruncatedUdp) {
     auto frame = build_eth_ipv4(kProtoUdp, std::vector<std::uint8_t>(7, 0));
-    EXPECT_FALSE(decode(kTs, frame.data(), frame.size()).has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(try_decode(frame, pi));
 }
 
 TEST(Decoder, RejectsTruncatedIcmp) {
     auto frame = build_eth_ipv4(kProtoIcmp, std::vector<std::uint8_t>(3, 0));
-    EXPECT_FALSE(decode(kTs, frame.data(), frame.size()).has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(try_decode(frame, pi));
 }
 
 TEST(Decoder, RejectsTruncatedSctp) {
     auto frame = build_eth_ipv4(kProtoSctp, std::vector<std::uint8_t>(11, 0));
-    EXPECT_FALSE(decode(kTs, frame.data(), frame.size()).has_value());
+    PacketInfo pi;
+    EXPECT_FALSE(try_decode(frame, pi));
 }
 
 TEST(Decoder, SctpCommonHeaderOnlyHasNoInit) {
     // Exactly the 12-byte common header with no chunk — must not falsely
     // report has_init_chunk; just no chunk visible.
     auto frame = build_eth_ipv4(kProtoSctp, std::vector<std::uint8_t>(12, 0));
-    auto result = decode(kTs, frame.data(), frame.size());
-    ASSERT_TRUE(result.has_value());
-    EXPECT_FALSE(result->sctp_has_init);
+    PacketInfo pi;
+    ASSERT_TRUE(try_decode(frame, pi));
+    EXPECT_FALSE(pi.sctp_has_init);
 }
 
 TEST(Decoder, Ipv4WithOptionsParsesCorrectTransport) {
@@ -268,10 +277,10 @@ TEST(Decoder, Ipv4WithOptionsParsesCorrectTransport) {
     // Insert 8 zeroed bytes at position 34 (end of base IP header).
     frame.insert(frame.begin() + 34, 8, 0);
 
-    auto result = decode(kTs, frame.data(), frame.size());
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->protocol, Protocol::kTcp);
-    EXPECT_EQ(result->source_port, 0xDEADu);
-    EXPECT_EQ(result->dest_port, 0xBEEFu);
-    EXPECT_EQ(result->tcp_flags & TcpFlag::kSyn, TcpFlag::kSyn);
+    PacketInfo pi;
+    ASSERT_TRUE(try_decode(frame, pi));
+    EXPECT_EQ(pi.protocol, Protocol::kTcp);
+    EXPECT_EQ(pi.source_port, 0xDEADu);
+    EXPECT_EQ(pi.dest_port, 0xBEEFu);
+    EXPECT_EQ(pi.tcp_flags & TcpFlag::kSyn, TcpFlag::kSyn);
 }

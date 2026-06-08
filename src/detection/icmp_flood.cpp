@@ -1,6 +1,10 @@
 #include "flowsentinel/detection/icmp_flood.hpp"
 
-namespace flowsentinel::detection {
+namespace flowsentinel {
+namespace detection {
+
+// C++11 ODR-use definition; C++17 made these implicit inline.
+constexpr std::size_t IcmpFloodDetector::kDefaultMaxSources;
 
 IcmpFloodDetector::IcmpFloodDetector(std::uint32_t threshold_pps, std::chrono::milliseconds window,
                                      std::size_t window_buckets, std::size_t max_tracked_sources)
@@ -11,9 +15,9 @@ IcmpFloodDetector::IcmpFloodDetector(std::uint32_t threshold_pps, std::chrono::m
     sources_.reserve(max_tracked_sources_);
 }
 
-std::optional<core::Alert> IcmpFloodDetector::on_packet(const core::PacketInfo& pi) noexcept {
+bool IcmpFloodDetector::on_packet(const core::PacketInfo& pi, core::Alert& out_alert) noexcept {
     if (pi.protocol != core::Protocol::kIcmp) {
-        return std::nullopt;
+        return false;
     }
 
     auto it = sources_.find(pi.source_ip);
@@ -23,14 +27,14 @@ std::optional<core::Alert> IcmpFloodDetector::on_packet(const core::PacketInfo& 
             // Operator sees this via untracked_count metric; the
             // alternative (silently OOMing) is worse.
             ++untracked_count_;
-            return std::nullopt;
+            return false;
         }
         it = sources_
                  .emplace(std::piecewise_construct, std::forward_as_tuple(pi.source_ip),
                           std::forward_as_tuple(window_, window_buckets_))
                  .first;
     }
-    auto& state = it->second;
+    SourceState& state = it->second;
     state.window.record(pi.timestamp);
 
     const double rate = state.window.rate_per_second(pi.timestamp);
@@ -40,25 +44,26 @@ std::optional<core::Alert> IcmpFloodDetector::on_packet(const core::PacketInfo& 
         // Rate is back below threshold — re-arm the source so the next
         // upward crossing produces a fresh alert. Edge-triggered.
         state.is_alerting = false;
-        return std::nullopt;
+        return false;
     }
 
     if (state.is_alerting) {
         // Already alerting for this source; suppress duplicates until
         // the rate drops below threshold and re-arms.
-        return std::nullopt;
+        return false;
     }
 
     state.is_alerting = true;
     ++alert_count_;
-    core::Alert alert{};
-    alert.timestamp = pi.timestamp;
-    alert.source_ip = pi.source_ip;
-    alert.dest_ip = pi.dest_ip;
-    alert.observed_rate_pps = static_cast<std::uint32_t>(rate);
-    alert.threshold_pps = threshold_pps_;
-    alert.detector_protocol = core::Protocol::kIcmp;
-    return alert;
+    out_alert = core::Alert{};
+    out_alert.timestamp = pi.timestamp;
+    out_alert.source_ip = pi.source_ip;
+    out_alert.dest_ip = pi.dest_ip;
+    out_alert.observed_rate_pps = static_cast<std::uint32_t>(rate);
+    out_alert.threshold_pps = threshold_pps_;
+    out_alert.detector_protocol = core::Protocol::kIcmp;
+    return true;
 }
 
-}  // namespace flowsentinel::detection
+}  // namespace detection
+}  // namespace flowsentinel

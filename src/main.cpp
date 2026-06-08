@@ -6,7 +6,6 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
-#include <optional>
 #include <string>
 
 #include "flowsentinel/capture/packet_capture.hpp"
@@ -51,16 +50,17 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                    std::size_t cap_len) noexcept override {
         ++packet_count_;
         total_bytes_ += cap_len;
-        const auto pi = flowsentinel::decoder::decode(ts, data, cap_len);
-        if (!pi.has_value()) {
+        flowsentinel::core::PacketInfo pi;
+        if (!flowsentinel::decoder::decode(ts, data, cap_len, pi)) {
             ++malformed_count_;
         } else {
-            switch (pi->protocol) {
+            switch (pi.protocol) {
                 case flowsentinel::core::Protocol::kIcmp:
                     ++icmp_count_;
                     if (icmp_detector_ != nullptr) {
-                        if (auto alert = icmp_detector_->on_packet(*pi); alert.has_value()) {
-                            log_alert("ICMP_FLOOD", *alert);
+                        flowsentinel::core::Alert alert;
+                        if (icmp_detector_->on_packet(pi, alert)) {
+                            log_alert("ICMP_FLOOD", alert);
                         }
                     }
                     break;
@@ -201,9 +201,9 @@ int main(int argc, char* argv[]) {
     // Build the ICMP flood detector if enabled in config.
     std::unique_ptr<flowsentinel::detection::IcmpFloodDetector> icmp_detector;
     if (cfg.detection.icmp_flood.enabled) {
-        icmp_detector = std::make_unique<flowsentinel::detection::IcmpFloodDetector>(
+        icmp_detector.reset(new flowsentinel::detection::IcmpFloodDetector(
             static_cast<std::uint32_t>(cfg.detection.icmp_flood.threshold_pps),
-            std::chrono::seconds(cfg.detection.icmp_flood.window_seconds));
+            std::chrono::seconds(cfg.detection.icmp_flood.window_seconds)));
         flowsentinel::log::info("icmp_flood detector: threshold={} pps window={} s",
                                 cfg.detection.icmp_flood.threshold_pps,
                                 cfg.detection.icmp_flood.window_seconds);

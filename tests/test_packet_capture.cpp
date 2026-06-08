@@ -1,9 +1,9 @@
 #include <gtest/gtest.h>
 #include <pcap/pcap.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -11,7 +11,6 @@
 #include "flowsentinel/core/config_manager.hpp"
 #include "flowsentinel/core/types.hpp"
 
-namespace fs = std::filesystem;
 using flowsentinel::capture::CaptureError;
 using flowsentinel::capture::PacketCapture;
 using flowsentinel::capture::PacketHandler;
@@ -58,26 +57,26 @@ std::vector<std::uint8_t> make_icmp_echo_packet() {
     return p;
 }
 
-fs::path tmp_pcap_path() {
+std::string tmp_pcap_path() {
     auto stamp = std::to_string(
         ::testing::UnitTest::GetInstance()->current_test_info()->result()->start_timestamp());
-    return fs::temp_directory_path() / ("flowsentinel_test_" + stamp + ".pcap");
+    return std::string("/tmp/flowsentinel_test_") + stamp + ".pcap";
 }
 
 // Write a savefile with `count` copies of the given packet, each at the
 // given microsecond stride apart.
-void write_pcap_file(const fs::path& path, const std::vector<std::uint8_t>& packet,
+void write_pcap_file(const std::string& path, const std::vector<std::uint8_t>& packet,
                      std::size_t count, std::int64_t stride_us = 1000) {
     pcap_t* dead = pcap_open_dead(DLT_EN10MB, 65535);
     ASSERT_NE(dead, nullptr);
-    pcap_dumper_t* dumper = pcap_dump_open(dead, path.string().c_str());
+    pcap_dumper_t* dumper = pcap_dump_open(dead, path.c_str());
     ASSERT_NE(dumper, nullptr) << "pcap_dump_open: " << pcap_geterr(dead);
 
     for (std::size_t i = 0; i < count; ++i) {
         struct pcap_pkthdr hdr {};
         const std::int64_t us = static_cast<std::int64_t>(i) * stride_us;
-        hdr.ts.tv_sec = static_cast<time_t>(us / 1'000'000);
-        hdr.ts.tv_usec = static_cast<suseconds_t>(us % 1'000'000);
+        hdr.ts.tv_sec = static_cast<time_t>(us / 1000000);
+        hdr.ts.tv_usec = static_cast<suseconds_t>(us % 1000000);
         hdr.caplen = static_cast<bpf_u_int32>(packet.size());
         hdr.len = static_cast<bpf_u_int32>(packet.size());
         pcap_dump(reinterpret_cast<u_char*>(dumper), &hdr, packet.data());
@@ -88,17 +87,15 @@ void write_pcap_file(const fs::path& path, const std::vector<std::uint8_t>& pack
 
 class OfflineCapture : public ::testing::Test {
   protected:
-    fs::path path;
+    std::string path;
 
     void SetUp() override {
         path = tmp_pcap_path();
-        std::error_code ec;
-        fs::remove(path, ec);
+        ::unlink(path.c_str());
     }
 
     void TearDown() override {
-        std::error_code ec;
-        fs::remove(path, ec);
+        ::unlink(path.c_str());
     }
 };
 
@@ -109,7 +106,7 @@ TEST_F(OfflineCapture, DeliversAllPacketsToHandler) {
     write_pcap_file(path, packet, /*count=*/3);
 
     RecordingHandler handler;
-    auto capture = PacketCapture::open_offline(path.string(), handler);
+    auto capture = PacketCapture::open_offline(path, handler);
     capture->run();
 
     ASSERT_EQ(handler.bytes.size(), 3u);
@@ -124,7 +121,7 @@ TEST_F(OfflineCapture, EmptyFileDeliversZeroPackets) {
     write_pcap_file(path, packet, /*count=*/0);
 
     RecordingHandler handler;
-    auto capture = PacketCapture::open_offline(path.string(), handler);
+    auto capture = PacketCapture::open_offline(path, handler);
     capture->run();
 
     EXPECT_TRUE(handler.bytes.empty());
@@ -132,16 +129,16 @@ TEST_F(OfflineCapture, EmptyFileDeliversZeroPackets) {
 
 TEST_F(OfflineCapture, TimestampsMatchSavefileTimes) {
     auto packet = make_icmp_echo_packet();
-    write_pcap_file(path, packet, /*count=*/3, /*stride_us=*/500'000);
+    write_pcap_file(path, packet, /*count=*/3, /*stride_us=*/500000);
 
     RecordingHandler handler;
-    auto capture = PacketCapture::open_offline(path.string(), handler);
+    auto capture = PacketCapture::open_offline(path, handler);
     capture->run();
 
     ASSERT_EQ(handler.timestamps.size(), 3u);
     const auto t0 = handler.timestamps[0];
-    EXPECT_EQ(handler.timestamps[1] - t0, std::chrono::microseconds(500'000));
-    EXPECT_EQ(handler.timestamps[2] - t0, std::chrono::microseconds(1'000'000));
+    EXPECT_EQ(handler.timestamps[1] - t0, std::chrono::microseconds(500000));
+    EXPECT_EQ(handler.timestamps[2] - t0, std::chrono::microseconds(1000000));
 }
 
 TEST(PacketCapture, OpenOfflineThrowsOnMissingFile) {
@@ -160,7 +157,7 @@ TEST_F(OfflineCapture, StopAfterRunIsSafe) {
     auto packet = make_icmp_echo_packet();
     write_pcap_file(path, packet, /*count=*/1);
     RecordingHandler handler;
-    auto capture = PacketCapture::open_offline(path.string(), handler);
+    auto capture = PacketCapture::open_offline(path, handler);
     capture->run();
     // After EOF, calling stop() should be a no-op (signal-safe semantics).
     EXPECT_NO_THROW(capture->stop());

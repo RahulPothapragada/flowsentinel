@@ -5,20 +5,59 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/sinks/syslog_sink.h>
 #include <spdlog/spdlog.h>
+#include <sys/stat.h>
 #include <syslog.h>
 
+#include <cerrno>
 #include <cstddef>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
-namespace flowsentinel::core {
+namespace flowsentinel {
+namespace core {
 
 namespace {
 
 constexpr std::size_t kAsyncQueueSize = 8192;
 constexpr std::size_t kAsyncThreadCount = 1;
+
+// POSIX equivalent of std::filesystem::create_directories. Walks the
+// path components and mkdirs each one. Ignores already-exists errors.
+// Returns true on success or "already there"; false on hard failure.
+// Cold-path setup only.
+bool mkdir_p(const std::string& dir) {
+    if (dir.empty()) {
+        return true;
+    }
+    std::string acc;
+    acc.reserve(dir.size());
+    for (std::size_t i = 0; i < dir.size(); ++i) {
+        const char c = dir[i];
+        acc.push_back(c);
+        if (c == '/' && !acc.empty() && acc != "/") {
+            if (::mkdir(acc.c_str(), 0755) != 0 && errno != EEXIST) {
+                return false;
+            }
+        }
+    }
+    if (!acc.empty() && acc.back() != '/') {
+        if (::mkdir(acc.c_str(), 0755) != 0 && errno != EEXIST) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Return the parent directory of `path`, or empty string if there's no
+// '/' in it (which means "current working directory" anyway).
+std::string parent_dir(const std::string& path) {
+    const auto pos = path.find_last_of('/');
+    if (pos == std::string::npos) {
+        return {};
+    }
+    return path.substr(0, pos);
+}
 
 spdlog::level::level_enum to_level(const std::string& s) {
     if (s == "trace") {
@@ -47,10 +86,9 @@ void init_logger(const LoggingConfig& cfg) {
     sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
 
     if (!cfg.file.empty()) {
-        auto parent = std::filesystem::path(cfg.file).parent_path();
+        const std::string parent = parent_dir(cfg.file);
         if (!parent.empty()) {
-            std::error_code ec;
-            std::filesystem::create_directories(parent, ec);
+            (void)mkdir_p(parent);
             // Directory creation failures are not fatal here — the file
             // open below is the authoritative check.
         }
@@ -85,4 +123,5 @@ void shutdown_logger() {
     spdlog::shutdown();
 }
 
-}  // namespace flowsentinel::core
+}  // namespace core
+}  // namespace flowsentinel

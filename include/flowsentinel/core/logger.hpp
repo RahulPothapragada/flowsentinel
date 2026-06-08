@@ -2,7 +2,8 @@
 
 #include "flowsentinel/core/config_manager.hpp"
 
-namespace flowsentinel::core {
+namespace flowsentinel {
+namespace core {
 
 // Initialize the process-wide spdlog default logger from validated config.
 //
@@ -24,4 +25,5 @@ void init_logger(const LoggingConfig& cfg);
 // Safe to call multiple times.
 void shutdown_logger();
 
-}  // namespace flowsentinel::core
+}  // namespace core
+}  // namespace flowsentinel

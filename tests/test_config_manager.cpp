@@ -1,15 +1,25 @@
 #include <gtest/gtest.h>
+#include <unistd.h>
 
-#include <filesystem>
 #include <fstream>
 #include <string>
 
 #include "flowsentinel/core/config_manager.hpp"
 
-namespace fs = std::filesystem;
 using flowsentinel::core::Config;
 using flowsentinel::core::ConfigError;
 using flowsentinel::core::load_config;
+
+namespace {
+std::string make_tmp_path(const char* suffix) {
+    return std::string("/tmp/flowsentinel_test_") +
+           std::to_string(::testing::UnitTest::GetInstance()
+                              ->current_test_info()
+                              ->result()
+                              ->start_timestamp()) +
+           suffix;
+}
+}  // namespace
 
 namespace {
 
@@ -54,20 +64,14 @@ const char* kValidConfig = R"({
 
 class ConfigFile : public ::testing::Test {
   protected:
-    fs::path path;
+    std::string path;
 
     void SetUp() override {
-        path = fs::temp_directory_path() / ("flowsentinel_test_" +
-                                            std::to_string(::testing::UnitTest::GetInstance()
-                                                               ->current_test_info()
-                                                               ->result()
-                                                               ->start_timestamp()) +
-                                            ".json");
+        path = make_tmp_path(".json");
     }
 
     void TearDown() override {
-        std::error_code ec;
-        fs::remove(path, ec);
+        ::unlink(path.c_str());
     }
 
     void write(const std::string& contents) {

@@ -12,7 +12,7 @@ namespace TcpFlag = flowsentinel::core::TcpFlag;
 // PacketInfo must be trivially copyable so it can travel through an SPSC
 // ring buffer without invoking constructors. This is a hard requirement
 // of DD-008 (no heap, no exceptions in the hot path).
-static_assert(std::is_trivially_copyable_v<PacketInfo>,
+static_assert(std::is_trivially_copyable<PacketInfo>::value,
               "PacketInfo must stay trivially copyable for ring-buffer transit");
 
 // Must fit inside a single 64-byte cache line. If this fails, somebody

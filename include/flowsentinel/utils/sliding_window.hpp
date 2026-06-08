@@ -7,7 +7,8 @@
 
 #include "flowsentinel/core/types.hpp"
 
-namespace flowsentinel::utils {
+namespace flowsentinel {
+namespace utils {
 
 // Fixed-size bucketed sliding-window counter.
 //
@@ -73,4 +74,5 @@ class SlidingWindow {
                     // values like epoch=0 collide with legitimate input.
 };
 
-}  // namespace flowsentinel::utils
+}  // namespace utils
+}  // namespace flowsentinel

@@ -2,9 +2,9 @@
 
 #include <chrono>
 #include <cstdint>
-#include <string_view>
 
-namespace flowsentinel::core {
+namespace flowsentinel {
+namespace core {
 
 // IPv4 address in HOST byte order.
 // Decoders are responsible for converting from network byte order at the
@@ -79,8 +79,10 @@ struct Alert {
 };
 
 // Returns a static, allocation-free string for the protocol.
-// Hot-path safe.
-constexpr std::string_view to_string(Protocol p) noexcept {
+// Hot-path safe. (C++11 constexpr functions can only contain a single
+// return statement, so this is `inline` instead of `constexpr` —
+// behaviour is identical at the call site for string-literal returns.)
+inline const char* to_string(Protocol p) noexcept {
     switch (p) {
         case Protocol::kIcmp:
             return "ICMP";
@@ -96,4 +98,5 @@ constexpr std::string_view to_string(Protocol p) noexcept {
     return "UNKNOWN";
 }
 
-}  // namespace flowsentinel::core
+}  // namespace core
+}  // namespace flowsentinel

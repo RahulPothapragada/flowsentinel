@@ -4,6 +4,25 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-015: Migrated to C++11 per mentor's directive (production code; tests stay at C++14)
+
+- **Decision**: production code (`flowsentinel_core` static library and the `flowsentinel` binary) now compiles strictly against `-std=c++11`. Test code stays at `-std=c++14` because GoogleTest 1.14 requires it transitively. Tests don't ship, so this split is operationally fine.
+- **Why**: the mentor told us Jio's target codebase is on C++11 and we have to match. The compiler on RHEL 9.4 (gcc 11.4) supports any standard, so this is a policy choice — likely codebase-wide consistency. Either way, we comply.
+- **What changed in code** (about 25 files touched):
+  - **`std::optional<T>` → bool + out-param.** `decoder::decode()` and `Detector::on_packet()` now take a reference output parameter and return `bool`. Matches the style we were already using for `parse_ipv4`, `parse_tcp`, etc. — actually more consistent across the codebase than before.
+  - **`std::string_view` → `const char*`.** `to_string(Protocol)` and `Detector::name()` return string literals. No allocation, same hot-path properties.
+  - **`std::filesystem` → `std::string` + POSIX.** `load_config(path)` takes a string. `init_logger` uses a small in-house `mkdir_p()` helper around POSIX `mkdir(2)`. Tests use `::unlink()` directly. We're Linux-only so portability cost is zero.
+  - **Nested namespaces `foo::bar` → `namespace foo { namespace bar {`.** C++17 syntactic sugar removed. Bulk perl substitution across all 21 files. Closing braces become `}}  // namespace foo::bar`.
+  - **`std::make_unique<T>(...)` → `std::unique_ptr<T>(new T(...))`.** Manual smart-ptr construction. Same RAII semantics, slightly more verbose at the call site.
+  - **`inline constexpr` at namespace scope → plain `constexpr`.** The `inline` keyword on variables is C++17; remove it. Plain `constexpr` at namespace scope already has internal linkage in C++11, so no ODR issues.
+  - **Static `constexpr` class members now need out-of-class definitions** for ODR-use (passing by reference). Added in `sliding_window.cpp` and `icmp_flood.cpp`.
+  - **`constexpr` function bodies must be a single return statement.** `clamp_buckets` in `sliding_window.cpp` rewritten using a ternary chain instead of if-else.
+  - **`std::is_trivially_copyable_v<T>`** (C++17 variable template) → `std::is_trivially_copyable<T>::value`.
+  - **Digit separators (`1'000'000`)** and **chrono literals (`5000ms`)** are C++14; replaced with plain decimal literals and `std::chrono::milliseconds(N)` constructors.
+- **What this didn't change**: every design decision DD-001 through DD-014 still holds. Hot-path discipline (no allocations, no exceptions), bounded state, edge-triggered alerts, RAII for libpcap, async logger with overrun-oldest — all language-version-agnostic. The architecture survives the standard change unscathed.
+- **Verification**: 61/61 tests pass. End-to-end ICMP-flood detection on a 2000-packet pcap produces the same `alerts=1` summary as before. The `flowsentinel` binary and `libflowsentinel_core.a` build with `-std=c++11` (verified via `compile_commands.json`); test executables use `-std=c++14` because GoogleTest's transitive `cxx_std_14` feature requirement bumps them.
+- **Reconsider if/when**: Jio's team turns out to use a newer standard than C++11, or the GoogleTest version available there forces C++17. Re-bumping to C++17 would let us go back to `std::optional` and `std::filesystem` at the call sites — straightforward but uninteresting work.
+
 ## DD-014: First detector — virtual interface, per-source SlidingWindow, edge-triggered alerts, bounded map (refuse-new policy for v1)
 
 - **Decision**: `detection::Detector` is a single-method virtual interface (`std::optional<Alert> on_packet(PacketInfo) noexcept`). `IcmpFloodDetector` implements it by holding a `std::unordered_map<IpV4Addr, SourceState>` where `SourceState` is a `{SlidingWindow, bool is_alerting}` pair. Alerts are **edge-triggered**: emit once when the rate first crosses up through threshold, suppress while sustained above, re-arm when the rate drops below.

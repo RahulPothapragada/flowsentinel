@@ -5,9 +5,10 @@
 
 #include "flowsentinel/decoder/byteorder.hpp"
 
-namespace flowsentinel::decoder {
+namespace flowsentinel {
+namespace decoder {
 
-inline constexpr std::size_t kTcpMinHeaderLen = 20;
+constexpr std::size_t kTcpMinHeaderLen = 20;
 
 struct TcpHeaderView {
     std::uint16_t source_port;
@@ -30,4 +31,5 @@ inline bool parse_tcp(const std::uint8_t* data, std::size_t available,
     return true;
 }
 
-}  // namespace flowsentinel::decoder
+}  // namespace decoder
+}  // namespace flowsentinel

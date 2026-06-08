@@ -5,18 +5,19 @@
 
 #include "flowsentinel/decoder/byteorder.hpp"
 
-namespace flowsentinel::decoder {
+namespace flowsentinel {
+namespace decoder {
 
 // SCTP common header: src_port (2) + dst_port (2) + verification_tag (4)
 // + checksum (4) = 12 bytes. After the common header come one or more
 // chunks; each chunk begins with type (1) + flags (1) + length (2).
-inline constexpr std::size_t kSctpCommonHeaderLen = 12;
-inline constexpr std::size_t kSctpChunkHeaderLen = 4;
+constexpr std::size_t kSctpCommonHeaderLen = 12;
+constexpr std::size_t kSctpChunkHeaderLen = 4;
 
 // IANA SCTP chunk type for INIT — telecom signalling (Diameter/SIGTRAN)
 // flood detection specifically watches for INIT chunks (analogue of
 // TCP SYN — connection setup).
-inline constexpr std::uint8_t kSctpChunkInit = 1;
+constexpr std::uint8_t kSctpChunkInit = 1;
 
 struct SctpHeaderView {
     std::uint16_t source_port;
@@ -41,4 +42,5 @@ inline bool parse_sctp(const std::uint8_t* data, std::size_t available,
     return true;
 }
 
-}  // namespace flowsentinel::decoder
+}  // namespace decoder
+}  // namespace flowsentinel

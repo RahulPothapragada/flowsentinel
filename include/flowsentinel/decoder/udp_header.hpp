@@ -5,9 +5,10 @@
 
 #include "flowsentinel/decoder/byteorder.hpp"
 
-namespace flowsentinel::decoder {
+namespace flowsentinel {
+namespace decoder {
 
-inline constexpr std::size_t kUdpHeaderLen = 8;
+constexpr std::size_t kUdpHeaderLen = 8;
 
 struct UdpHeaderView {
     std::uint16_t source_port;
@@ -24,4 +25,5 @@ inline bool parse_udp(const std::uint8_t* data, std::size_t available,
     return true;
 }
 
-}  // namespace flowsentinel::decoder
+}  // namespace decoder
+}  // namespace flowsentinel

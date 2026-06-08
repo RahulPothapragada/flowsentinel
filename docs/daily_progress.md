@@ -12,6 +12,14 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-08 — Day 5 (Week 2) — C++11 migration
+- Mentor confirmed Jio's codebase is on C++11; we have to match. Single focused refactor commit landing the migration with running commentary so I learn what changed and why.
+- 21 source files touched. Substitutions: nested namespaces split into `namespace X { namespace Y {`; `std::optional<T>` returns replaced with `bool` + reference out-param (matching the style we already used for `parse_ipv4` etc.); `std::string_view` → `const char*`; `std::filesystem` → `std::string` + POSIX `mkdir(2)` / `unlink(2)`; `std::make_unique` → explicit `unique_ptr<T>(new T(...))`; `inline constexpr` → plain `constexpr` at namespace scope; static constexpr class members now have out-of-class definitions; `constexpr` function bodies condensed to single return statements; `std::is_trivially_copyable_v` → `::value`; digit separators (`1'000'000`) → plain decimals; chrono literals (`5000ms`) → `std::chrono::milliseconds(5000)`.
+- 61/61 tests still passing. Production code (`flowsentinel` binary + `libflowsentinel_core.a`) verified at `-std=c++11` via `compile_commands.json`. Tests are at `-std=c++14` because GoogleTest 1.14 requires it transitively; this is acceptable because tests don't ship to Jio.
+- End-to-end ICMP-flood smoke produces identical output to the C++17 version: 2000-packet pcap at 1000 pps with threshold 100 → exactly one `ICMP_FLOOD` alert at the upward threshold crossing, `alerts=1` sustained through the burst, clean shutdown.
+- ADR DD-015 captures the migration: what changed in code, what didn't change in design (DD-001 through DD-014 all hold), the test-vs-production standard split, when to reconsider.
+- **What stays in scope after this**: bounded blacklist tightened to 100 sources (mentor's spec — currently 10K); health endpoint stub; doc 00 already shipped to make this code readable; rest of the learning curriculum (04-14). CPU pinning + multi-threading still deferred to one focused refactor once more modules are done.
+
 ## 2026-06-04 — Day 3 (Week 1, last entry of the day)
 - Mentor checkpoint: he wants me to understand the project end-to-end before continuing to add modules. We agreed: finish this build sprint (one working detector + end-to-end alert flow), then pause new code and write a learning curriculum I can study from.
 - Built first detector: `detection/base_detector.hpp` (single-method virtual interface), `detection/icmp_flood.{hpp,cpp}` (per-source SlidingWindow with `is_alerting` bool for edge-triggered alerts; bounded `std::unordered_map` with refuse-new-when-full policy for v1; `untracked_count` metric exposes the bound).

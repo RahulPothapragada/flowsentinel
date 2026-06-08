@@ -1,11 +1,9 @@
 #pragma once
 
-#include <optional>
-#include <string_view>
-
 #include "flowsentinel/core/types.hpp"
 
-namespace flowsentinel::detection {
+namespace flowsentinel {
+namespace detection {
 
 // Hot-path interface for every detector (ICMP flood, SYN flood, UDP
 // flood, SCTP INIT flood, traffic anomaly, future DNS amplification).
@@ -18,19 +16,25 @@ namespace flowsentinel::detection {
 //   - noexcept in on_packet (DD-008 forbids exceptions on the hot path)
 //   - allocation-free in the steady state (some warm-up allocations
 //     when a new source first appears are tolerable; see DD-014)
-//   - tolerant of unrelated protocols — return nullopt and move on if
+//   - tolerant of unrelated protocols — return false and move on if
 //     this packet is not what the detector cares about
 class Detector {
   public:
     virtual ~Detector() = default;
 
-    // Inspect one decoded packet. Return an Alert if this packet caused
-    // a threshold to trip; return nullopt otherwise (the common case).
-    virtual std::optional<core::Alert> on_packet(const core::PacketInfo& pi) noexcept = 0;
+    // Inspect one decoded packet. If the packet caused a threshold to
+    // trip, fill `out_alert` and return true. Otherwise return false
+    // (the common case) — `out_alert` is then untouched.
+    //
+    // bool + out-param style instead of std::optional because C++11
+    // doesn't have std::optional. Same call-site semantics, slightly
+    // more verbose at the use site.
+    virtual bool on_packet(const core::PacketInfo& pi, core::Alert& out_alert) noexcept = 0;
 
     // Human-readable name for logs and metrics. Static literal — no
     // allocation, hot-path safe.
-    virtual std::string_view name() const noexcept = 0;
+    virtual const char* name() const noexcept = 0;
 };
 
-}  // namespace flowsentinel::detection
+}  // namespace detection
+}  // namespace flowsentinel

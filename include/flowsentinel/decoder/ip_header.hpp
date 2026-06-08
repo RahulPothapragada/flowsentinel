@@ -5,9 +5,10 @@
 
 #include "flowsentinel/decoder/byteorder.hpp"
 
-namespace flowsentinel::decoder {
+namespace flowsentinel {
+namespace decoder {
 
-inline constexpr std::size_t kIpv4MinHeaderLen = 20;
+constexpr std::size_t kIpv4MinHeaderLen = 20;
 
 struct IpHeaderView {
     std::size_t header_length;  // bytes; from the IHL field
@@ -47,4 +48,5 @@ inline bool parse_ipv4(const std::uint8_t* data, std::size_t available,
     return true;
 }
 
-}  // namespace flowsentinel::decoder
+}  // namespace decoder
+}  // namespace flowsentinel

@@ -14,7 +14,8 @@
 struct pcap;
 using pcap_t = struct pcap;
 
-namespace flowsentinel::capture {
+namespace flowsentinel {
+namespace capture {
 
 // Hot-path interface: capture calls on_packet() once per captured frame.
 // Implementations MUST be noexcept, allocation-free, and bounded in time.
@@ -75,4 +76,5 @@ class PacketCapture {
     PacketHandler& handler_;
 };
 
-}  // namespace flowsentinel::capture
+}  // namespace capture
+}  // namespace flowsentinel

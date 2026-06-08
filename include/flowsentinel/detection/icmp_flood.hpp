@@ -3,15 +3,14 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
-#include <string_view>
 #include <unordered_map>
 
 #include "flowsentinel/core/types.hpp"
 #include "flowsentinel/detection/base_detector.hpp"
 #include "flowsentinel/utils/sliding_window.hpp"
 
-namespace flowsentinel::detection {
+namespace flowsentinel {
+namespace detection {
 
 // ICMP flood detector. Tracks ICMP packet rate per source IP using a
 // SlidingWindow per source. When rate over the configured window
@@ -27,7 +26,7 @@ namespace flowsentinel::detection {
 //   - Lookups for known sources: zero allocation, ~O(1) hash.
 //   - Inserts for new sources: one allocation per source (until the cap
 //     is reached). Sustained at steady state.
-//   - Non-ICMP packets: zero allocation, immediate nullopt return.
+//   - Non-ICMP packets: zero allocation, immediate false return.
 class IcmpFloodDetector : public Detector {
   public:
     static constexpr std::size_t kDefaultMaxSources = 10000;
@@ -36,9 +35,9 @@ class IcmpFloodDetector : public Detector {
                       std::size_t window_buckets = 10,
                       std::size_t max_tracked_sources = kDefaultMaxSources);
 
-    std::optional<core::Alert> on_packet(const core::PacketInfo& pi) noexcept override;
+    bool on_packet(const core::PacketInfo& pi, core::Alert& out_alert) noexcept override;
 
-    std::string_view name() const noexcept override {
+    const char* name() const noexcept override {
         return "icmp_flood";
     }
 
@@ -74,4 +73,5 @@ class IcmpFloodDetector : public Detector {
     std::uint64_t untracked_count_ = 0;
 };
 
-}  // namespace flowsentinel::detection
+}  // namespace detection
+}  // namespace flowsentinel

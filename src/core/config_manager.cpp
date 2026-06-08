@@ -5,7 +5,8 @@
 #include <set>
 #include <string>
 
-namespace flowsentinel::core {
+namespace flowsentinel {
+namespace core {
 
 namespace {
 
@@ -146,10 +147,10 @@ AlertingConfig parse_alerting(const json& j) {
 
 }  // namespace
 
-Config load_config(const std::filesystem::path& path) {
+Config load_config(const std::string& path) {
     std::ifstream stream(path);
     if (!stream.is_open()) {
-        throw ConfigError("could not open config file: " + path.string());
+        throw ConfigError("could not open config file: " + path);
     }
 
     json root;
@@ -178,4 +179,5 @@ Config load_config(const std::filesystem::path& path) {
     return cfg;
 }
 
-}  // namespace flowsentinel::core
+}  // namespace core
+}  // namespace flowsentinel

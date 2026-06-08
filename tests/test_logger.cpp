@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -9,7 +10,6 @@
 #include "flowsentinel/core/log.hpp"
 #include "flowsentinel/core/logger.hpp"
 
-namespace fs = std::filesystem;
 using flowsentinel::core::ConfigError;
 using flowsentinel::core::init_logger;
 using flowsentinel::core::LoggingConfig;
@@ -17,42 +17,45 @@ using flowsentinel::core::shutdown_logger;
 
 namespace {
 
-fs::path tmp_log_path() {
+std::string tmp_log_path() {
     auto stamp = std::to_string(
         ::testing::UnitTest::GetInstance()->current_test_info()->result()->start_timestamp());
-    return fs::temp_directory_path() / ("flowsentinel_log_" + stamp + ".log");
+    return std::string("/tmp/flowsentinel_log_") + stamp + ".log";
 }
 
-std::string read_file(const fs::path& p) {
+std::string read_file(const std::string& p) {
     std::ifstream in(p);
     std::stringstream ss;
     ss << in.rdbuf();
     return ss.str();
 }
 
+bool file_exists(const std::string& p) {
+    struct stat st;
+    return ::stat(p.c_str(), &st) == 0;
+}
+
 }  // namespace
 
 class LoggerLifecycle : public ::testing::Test {
   protected:
-    fs::path log_path;
+    std::string log_path;
 
     void SetUp() override {
         log_path = tmp_log_path();
-        std::error_code ec;
-        fs::remove(log_path, ec);
+        ::unlink(log_path.c_str());
     }
 
     void TearDown() override {
         shutdown_logger();
-        std::error_code ec;
-        fs::remove(log_path, ec);
+        ::unlink(log_path.c_str());
     }
 };
 
 TEST_F(LoggerLifecycle, InitAndLogWritesToFile) {
     LoggingConfig cfg;
     cfg.level = "info";
-    cfg.file = log_path.string();
+    cfg.file = log_path;
     cfg.syslog = false;
 
     init_logger(cfg);
@@ -60,14 +63,14 @@ TEST_F(LoggerLifecycle, InitAndLogWritesToFile) {
     // Async drain happens on shutdown.
     shutdown_logger();
 
-    ASSERT_TRUE(fs::exists(log_path));
+    ASSERT_TRUE(file_exists(log_path));
     auto contents = read_file(log_path);
     EXPECT_NE(contents.find("hello from test 42"), std::string::npos);
 }
 
 TEST_F(LoggerLifecycle, ReinitAfterShutdownWorks) {
     LoggingConfig cfg;
-    cfg.file = log_path.string();
+    cfg.file = log_path;
     cfg.syslog = false;
 
     init_logger(cfg);
@@ -78,7 +81,7 @@ TEST_F(LoggerLifecycle, ReinitAfterShutdownWorks) {
 TEST_F(LoggerLifecycle, RespectsLogLevel) {
     LoggingConfig cfg;
     cfg.level = "warn";
-    cfg.file = log_path.string();
+    cfg.file = log_path;
     cfg.syslog = false;
 
     init_logger(cfg);

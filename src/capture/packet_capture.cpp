@@ -5,7 +5,8 @@
 #include <chrono>
 #include <string>
 
-namespace flowsentinel::capture {
+namespace flowsentinel {
+namespace capture {
 
 namespace {
 
@@ -103,4 +104,5 @@ void PacketCapture::stop() noexcept {
     }
 }
 
-}  // namespace flowsentinel::capture
+}  // namespace capture
+}  // namespace flowsentinel

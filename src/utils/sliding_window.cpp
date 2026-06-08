@@ -3,15 +3,22 @@
 #include <algorithm>
 #include <chrono>
 
-namespace flowsentinel::utils {
+namespace flowsentinel {
+namespace utils {
+
+// C++11 requires an out-of-class definition for static constexpr members
+// that are ODR-used (e.g. passed by reference). C++17 made these implicit
+// inline; in C++11 we still need the line below.
+constexpr std::size_t SlidingWindow::kMaxBuckets;
 
 namespace {
 
+// C++11 constexpr functions can only contain a single return statement.
+// Express the clamp with a ternary so the compiler stays happy and we
+// still get compile-time evaluation in the member initializer list.
 constexpr std::size_t clamp_buckets(std::size_t n) noexcept {
-    if (n == 0) {
-        return 1;
-    }
-    return std::min<std::size_t>(n, SlidingWindow::kMaxBuckets);
+    return n == 0 ? std::size_t{1}
+                  : (n > SlidingWindow::kMaxBuckets ? SlidingWindow::kMaxBuckets : n);
 }
 
 }  // namespace
@@ -78,4 +85,5 @@ void SlidingWindow::reset() noexcept {
     started_ = false;
 }
 
-}  // namespace flowsentinel::utils
+}  // namespace utils
+}  // namespace flowsentinel

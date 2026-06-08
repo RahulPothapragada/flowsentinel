@@ -7,7 +7,8 @@
 #include "flowsentinel/decoder/tcp_header.hpp"
 #include "flowsentinel/decoder/udp_header.hpp"
 
-namespace flowsentinel::decoder {
+namespace flowsentinel {
+namespace decoder {
 
 namespace {
 
@@ -22,16 +23,16 @@ constexpr std::uint8_t kIpProtoSctp = 132;
 
 }  // namespace
 
-std::optional<core::PacketInfo> decode(const core::Timestamp& ts, const std::uint8_t* data,
-                                       std::size_t cap_len) noexcept {
+bool decode(const core::Timestamp& ts, const std::uint8_t* data, std::size_t cap_len,
+            core::PacketInfo& out) noexcept {
     // Ethernet
     if (cap_len < kEthernetHeaderLen) {
-        return std::nullopt;
+        return false;
     }
     const std::uint16_t ethertype = detail::read_u16_be(data + 12);
     if (ethertype != kEtherTypeIPv4) {
         // IPv6, ARP, VLAN-tagged, etc. Not handled in v1 (DD-009).
-        return std::nullopt;
+        return false;
     }
 
     // IPv4
@@ -39,14 +40,14 @@ std::optional<core::PacketInfo> decode(const core::Timestamp& ts, const std::uin
     const std::size_t ip_available = cap_len - kEthernetHeaderLen;
     IpHeaderView ip{};
     if (!parse_ipv4(ip_data, ip_available, ip)) {
-        return std::nullopt;
+        return false;
     }
 
-    core::PacketInfo pi;
-    pi.timestamp = ts;
-    pi.source_ip = ip.source_ip;
-    pi.dest_ip = ip.dest_ip;
-    pi.length = ip.total_length;
+    out = core::PacketInfo{};
+    out.timestamp = ts;
+    out.source_ip = ip.source_ip;
+    out.dest_ip = ip.dest_ip;
+    out.length = ip.total_length;
 
     // Transport
     const std::uint8_t* tx_data = ip_data + ip.header_length;
@@ -56,51 +57,52 @@ std::optional<core::PacketInfo> decode(const core::Timestamp& ts, const std::uin
         case kIpProtoIcmp: {
             IcmpHeaderView icmp{};
             if (!parse_icmp(tx_data, tx_available, icmp)) {
-                return std::nullopt;
+                return false;
             }
-            pi.protocol = core::Protocol::kIcmp;
+            out.protocol = core::Protocol::kIcmp;
             break;
         }
         case kIpProtoTcp: {
             TcpHeaderView tcp{};
             if (!parse_tcp(tx_data, tx_available, tcp)) {
-                return std::nullopt;
+                return false;
             }
-            pi.protocol = core::Protocol::kTcp;
-            pi.source_port = tcp.source_port;
-            pi.dest_port = tcp.dest_port;
-            pi.tcp_flags = tcp.flags;
+            out.protocol = core::Protocol::kTcp;
+            out.source_port = tcp.source_port;
+            out.dest_port = tcp.dest_port;
+            out.tcp_flags = tcp.flags;
             break;
         }
         case kIpProtoUdp: {
             UdpHeaderView udp{};
             if (!parse_udp(tx_data, tx_available, udp)) {
-                return std::nullopt;
+                return false;
             }
-            pi.protocol = core::Protocol::kUdp;
-            pi.source_port = udp.source_port;
-            pi.dest_port = udp.dest_port;
+            out.protocol = core::Protocol::kUdp;
+            out.source_port = udp.source_port;
+            out.dest_port = udp.dest_port;
             break;
         }
         case kIpProtoSctp: {
             SctpHeaderView sctp{};
             if (!parse_sctp(tx_data, tx_available, sctp)) {
-                return std::nullopt;
+                return false;
             }
-            pi.protocol = core::Protocol::kSctp;
-            pi.source_port = sctp.source_port;
-            pi.dest_port = sctp.dest_port;
-            pi.sctp_has_init = sctp.has_init_chunk;
+            out.protocol = core::Protocol::kSctp;
+            out.source_port = sctp.source_port;
+            out.dest_port = sctp.dest_port;
+            out.sctp_has_init = sctp.has_init_chunk;
             break;
         }
         default:
             // Other IP protocols (GRE, ESP, etc.) — recognized as IPv4
             // but not classified for detection. Still emit PacketInfo so
             // total counters track them.
-            pi.protocol = core::Protocol::kUnknown;
+            out.protocol = core::Protocol::kUnknown;
             break;
     }
-    return pi;
+    return true;
 }
 
-}  // namespace flowsentinel::decoder
+}  // namespace decoder
+}  // namespace flowsentinel
