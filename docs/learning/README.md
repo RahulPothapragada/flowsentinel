@@ -14,6 +14,9 @@ Written assuming a full-stack web background (JS/Node/React) and no prior system
 
 ## Curriculum
 
+### Before we begin (read this first if you're new to C++ / Linux)
+- [00 — A web dev's guide to reading this code](00_a_web_devs_guide_to_reading_this_code.md): just enough C++ and Linux to make 01–03 readable. JS analogies throughout.
+
 ### Foundations — networking from first principles
 - [01 — Networks 101](01_networks_101.md): OSI vs TCP/IP, what a packet is, encapsulation, bandwidth vs latency
 - [02 — Layer 2 & 3: Ethernet, IP, ICMP](02_layer_2_and_3.md): frames, MAC addresses, ARP, IPv4 header anatomy byte-by-byte, routing basics, ICMP
