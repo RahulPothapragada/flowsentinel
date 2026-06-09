@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 
+#include "flowsentinel/action/alert_manager.hpp"
 #include "flowsentinel/capture/packet_capture.hpp"
 #include "flowsentinel/core/config_manager.hpp"
 #include "flowsentinel/core/log.hpp"
@@ -34,13 +35,6 @@ extern "C" void handle_signal(int /*sig*/) {
     }
 }
 
-// Format an IpV4Addr (host byte order) into the caller's buffer as a
-// dotted-quad string. Allocation-free.
-void format_ipv4(flowsentinel::core::IpV4Addr addr, char* buf, std::size_t bufsize) noexcept {
-    std::snprintf(buf, bufsize, "%u.%u.%u.%u", (addr >> 24) & 0xff, (addr >> 16) & 0xff,
-                  (addr >> 8) & 0xff, addr & 0xff);
-}
-
 // Handler wired to the protocol decoder and the enabled detectors.
 // Every captured frame is decoded into PacketInfo, counted by protocol,
 // and routed through any detector that cares about that protocol.
@@ -59,11 +53,13 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                      flowsentinel::detection::SynFloodDetector* syn_detector,
                      flowsentinel::detection::UdpFloodDetector* udp_detector,
                      flowsentinel::detection::SctpFloodDetector* sctp_detector,
+                     flowsentinel::action::AlertManager& alert_manager,
                      flowsentinel::health::Stats& stats) noexcept
         : icmp_detector_(icmp_detector),
           syn_detector_(syn_detector),
           udp_detector_(udp_detector),
           sctp_detector_(sctp_detector),
+          alert_manager_(alert_manager),
           stats_(stats) {}
 
     void on_packet(const flowsentinel::core::Timestamp& ts, const std::uint8_t* data,
@@ -83,7 +79,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     if (icmp_detector_ != nullptr) {
                         flowsentinel::core::Alert alert;
                         if (icmp_detector_->on_packet(pi, alert)) {
-                            log_alert("ICMP_FLOOD", alert);
+                            alert_manager_.emit("icmp_flood", "ICMP_FLOOD", alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
@@ -93,7 +89,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     if (syn_detector_ != nullptr) {
                         flowsentinel::core::Alert alert;
                         if (syn_detector_->on_packet(pi, alert)) {
-                            log_alert("SYN_FLOOD", alert);
+                            alert_manager_.emit("syn_flood", "SYN_FLOOD", alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
@@ -103,7 +99,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     if (udp_detector_ != nullptr) {
                         flowsentinel::core::Alert alert;
                         if (udp_detector_->on_packet(pi, alert)) {
-                            log_alert("UDP_FLOOD", alert);
+                            alert_manager_.emit("udp_flood", "UDP_FLOOD", alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
@@ -113,7 +109,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     if (sctp_detector_ != nullptr) {
                         flowsentinel::core::Alert alert;
                         if (sctp_detector_->on_packet(pi, alert)) {
-                            log_alert("SCTP_FLOOD", alert);
+                            alert_manager_.emit("sctp_flood", "SCTP_FLOOD", alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
@@ -174,20 +170,11 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
     }
 
   private:
-    void log_alert(const char* type, const flowsentinel::core::Alert& a) noexcept {
-        char src[16];
-        char dst[16];
-        format_ipv4(a.source_ip, src, sizeof(src));
-        format_ipv4(a.dest_ip, dst, sizeof(dst));
-        flowsentinel::log::warn(
-            "{} src={} dst={} observed_rate_pps={} threshold_pps={} action=dry-run", type, src, dst,
-            a.observed_rate_pps, a.threshold_pps);
-    }
-
     flowsentinel::detection::IcmpFloodDetector* icmp_detector_;
     flowsentinel::detection::SynFloodDetector* syn_detector_;
     flowsentinel::detection::UdpFloodDetector* udp_detector_;
     flowsentinel::detection::SctpFloodDetector* sctp_detector_;
+    flowsentinel::action::AlertManager& alert_manager_;
     flowsentinel::health::Stats& stats_;
     std::uint64_t packet_count_ = 0;
     std::uint64_t total_bytes_ = 0;
@@ -301,6 +288,18 @@ int main(int argc, char* argv[]) {
                                 cfg.detection.sctp_flood.window_seconds);
     }
 
+    std::unique_ptr<flowsentinel::action::AlertManager> alert_manager;
+    try {
+        alert_manager.reset(new flowsentinel::action::AlertManager(cfg.alerting));
+        if (!alert_manager->jsonl_path().empty()) {
+            flowsentinel::log::info("alert sink: {}", alert_manager->jsonl_path());
+        }
+    } catch (const flowsentinel::action::AlertError& e) {
+        flowsentinel::log::error("alert manager failed to start: {}", e.what());
+        flowsentinel::core::shutdown_logger();
+        return 1;
+    }
+
     flowsentinel::health::Stats stats;
     std::unique_ptr<flowsentinel::health::HealthEndpoint> health;
     if (cfg.health.enabled) {
@@ -318,7 +317,7 @@ int main(int argc, char* argv[]) {
     }
 
     DetectingHandler handler(icmp_detector.get(), syn_detector.get(), udp_detector.get(),
-                             sctp_detector.get(), stats);
+                             sctp_detector.get(), *alert_manager, stats);
     std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
     try {
         if (pcap_file.empty()) {
@@ -330,6 +329,9 @@ int main(int argc, char* argv[]) {
         flowsentinel::log::error("capture open failed: {}", e.what());
         if (health) {
             health->stop();
+        }
+        if (alert_manager) {
+            alert_manager->shutdown();
         }
         flowsentinel::core::shutdown_logger();
         return 1;
@@ -351,6 +353,9 @@ int main(int argc, char* argv[]) {
     g_capture.store(nullptr, std::memory_order_relaxed);
     if (health) {
         health->stop();
+    }
+    if (alert_manager) {
+        alert_manager->shutdown();
     }
     flowsentinel::log::info(
         "captured {} packets ({} bytes) icmp={} tcp={} udp={} sctp={} unknown={} malformed={} "

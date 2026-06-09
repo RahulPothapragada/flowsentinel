@@ -4,6 +4,27 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-021: AlertManager — JSON-lines file for SIEM ingest, human warn line stays on main logger
+
+- **Decision**: A dedicated `action::AlertManager` owns persistence of `Alert` structs. Two sinks per emission:
+  1. A JSON-lines file (`logs/alerts.jsonl` by default). One complete JSON object per line, newline-terminated. Schema is fixed: `timestamp` (ISO-8601 UTC ms), `detector`, `detector_protocol`, `source_ip`, `dest_ip`, `observed_rate_pps`, `threshold_pps`, `action`.
+  2. A human-readable warn-level line via the main logger. The main logger already forwards to stdout + rotating file + syslog (DD-007), so the operator-facing notification path is unchanged.
+- **Why JSON-lines (not a single JSON array, not pretty-printed JSON, not Protobuf)**:
+  - JSON-lines is the de-facto SIEM-ingest format (Splunk, Elastic, Datadog, Vector, fluent-bit all consume it natively). A single growing array would require parsing the whole file to read one alert; pretty-printed JSON breaks line-based shippers.
+  - Protobuf would require schema distribution and a binary toolchain on the SIEM side. Text JSON works through every shell, every grep, every test assertion. The bytes-per-alert cost (~250 B) is irrelevant at our rate (edge-triggered, ≤ 1/s/source typical).
+- **Why a dedicated spdlog logger, not the main one**:
+  - We need the file to contain raw JSON, no log prefix. The main logger's pattern (`[timestamp] [name] [level] [thread] ...`) would corrupt every line.
+  - A dedicated logger with `set_pattern("%v")` and `basic_file_sink_mt` writes the JSON straight through. Sync by design — alerts are rare; the one disk write per alert is acceptable on the hot path. If measurements show pressure later, swapping in `async_logger` wrapping the same sink is a one-line change.
+- **Why both sinks fire from a single emit() call**:
+  - Avoids the failure mode where one sink is updated and the other isn't (counter divergence, missing alerts on one path).
+  - Caller (`DetectingHandler`) calls `alert_manager.emit("icmp_flood", "ICMP_FLOOD", alert)` and is done. No conditional on which sink is active; AlertManager handles "no JSON path configured" internally.
+- **Why noexcept emit() with a try/catch around the sink call**:
+  - Hot path. spdlog can throw on disk-full or permission-changed mid-run. We do NOT want that exception to climb into the capture loop and stall packet processing — DD-007's "backpressure never blocks" rule.
+  - Counter `emitted_count` still increments even on a swallow, so the operator sees alerts firing in metrics; if the file isn't growing in parallel, that's the signal something is wrong with the sink.
+- **Why we removed `format_ipv4` from main.cpp**:
+  - Was a 4-line helper duplicated by main.cpp's `log_alert`. With AlertManager owning all alert formatting, the helper lives in `alert_manager.cpp` and main.cpp gets thinner. Same logic, single owner.
+- **System test extension**: `tests/system/icmp_flood.sh` now asserts `alerts.jsonl` is non-empty AND contains `"detector":"icmp_flood"` AND `"action":"dry-run"`. Proves the JSON sink works end-to-end in a real daemon run, not just in unit tests.
+
 ## DD-020: Collapse the four flood detectors into RateBasedFloodDetector<Predicate>
 
 - **Decision**: All four per-source rate-based flood detectors (ICMP, SYN, UDP, SCTP-INIT) share a single class template `RateBasedFloodDetector<Predicate>`. The `Predicate` is a stateless type carrying three things: the per-packet gate (`static bool matches(const PacketInfo&)`), the protocol stamped on emitted Alerts (`static constexpr Protocol kProtocol`), and the human-readable detector name (`static constexpr const char* kName`). Existing user-facing class names — `IcmpFloodDetector`, `SynFloodDetector`, `UdpFloodDetector`, `SctpFloodDetector` — are preserved as `using` aliases so `main.cpp` and every test file are untouched.

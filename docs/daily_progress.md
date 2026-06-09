@@ -12,6 +12,15 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-09 — Day 6 (Week 2, latest+3) — alert_manager
+- First non-detector module. `action::AlertManager` persists each Alert to a JSON-lines file (`logs/alerts.jsonl`) AND fires a human warn-level log line through the main logger. Schema fixed: timestamp (ISO-8601 UTC ms), detector, detector_protocol, source_ip, dest_ip, observed_rate_pps, threshold_pps, action.
+- Hot-path-safe `emit(detector_name, display_label, alert)`: noexcept, allocation-free formatting via snprintf into stack buffers, all sink failures swallowed inside the try/catch so they can't stall the capture loop.
+- 5 new unit tests (97 total): emit-then-parse JSON, multiple-alerts append, empty json_output path skips file but counter still ticks, invalid path throws AlertError, shutdown is idempotent.
+- Extended `tests/system/icmp_flood.sh` to assert `alerts.jsonl` exists and contains a real entry. Proves the JSON sink works end-to-end in a real daemon run.
+- Wired into main: `DetectingHandler` now calls `alert_manager.emit()` instead of its own `log_alert` helper; `format_ipv4` removed from main.cpp (lives in alert_manager.cpp as the single owner of alert formatting).
+- DD-021 captures: why JSON-lines (SIEM-friendly), why a dedicated spdlog logger (raw output, no prefix), why both sinks fire from one emit (avoids divergence), why noexcept + swallow (DD-007 backpressure rule).
+- **Next**: `nftables_controller` — the real work begins. Translates "alert fired for source X" into an nft rule "add element to blacklist_v4 with timeout 300s". Dry-run mode by default (per DD-008); enforce mode is a runtime flag. The seam: AlertManager.emit() will optionally call into the controller which queues the block decision.
+
 ## 2026-06-09 — Day 6 (Week 2, latest+2) — flood detectors collapsed into a template
 - Refactor only — no behaviour change. All four flood detectors (ICMP, SYN, UDP, SCTP-INIT) are now `using` aliases of `RateBasedFloodDetector<Predicate>`. The `Predicate` is a stateless type carrying the gate, alert protocol, and detector name as constexpr statics; the compiler inlines all of it into `on_packet`.
 - 4 `.cpp` files deleted, 4 headers shrunk to ~20 lines each, one new `rate_based_flood_detector.hpp` holds the shared body. Net: **−461 lines** (509 deletions / 48 insertions) while every test still passes (92/92).

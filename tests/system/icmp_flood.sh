@@ -19,6 +19,7 @@ trap cleanup EXIT
 PCAP="$TMPDIR/flood.pcap"
 CONFIG="$TMPDIR/config.json"
 LOG="$TMPDIR/flowsentinel.log"
+ALERTS="$TMPDIR/alerts.jsonl"
 
 PACKET_COUNT=2000
 STRIDE_US=1000   # 1ms between packets -> 1000 packets/sec
@@ -51,7 +52,7 @@ cat > "$CONFIG" <<EOF
     "traffic_anomaly": { "enabled": false }
   },
   "mitigation": { "block_duration_seconds": 300 },
-  "alerting": {}
+  "alerting": { "json_output": "$ALERTS", "syslog_facility": "local0" }
 }
 EOF
 
@@ -72,4 +73,24 @@ if ! grep -E "alerts=[1-9][0-9]*" "$LOG" > /dev/null; then
     exit 1
 fi
 
+echo ">>> checking alerts.jsonl was written"
+if [[ ! -s "$ALERTS" ]]; then
+    echo "FAIL: alerts.jsonl is empty or missing at $ALERTS" >&2
+    exit 1
+fi
+
+# Each line is a JSON object — verify with a strict regex that anchors on
+# the schema fields we promise downstream (timestamp, detector, action).
+if ! grep -E '"detector":"icmp_flood"' "$ALERTS" > /dev/null; then
+    echo "FAIL: alerts.jsonl does not contain icmp_flood entry:" >&2
+    cat "$ALERTS" >&2
+    exit 1
+fi
+if ! grep -E '"action":"dry-run"' "$ALERTS" > /dev/null; then
+    echo "FAIL: alerts.jsonl is missing the dry-run action field:" >&2
+    cat "$ALERTS" >&2
+    exit 1
+fi
+
 echo "OK: ICMP flood detection fired as expected ($PACKET_COUNT packets, threshold=$THRESHOLD pps)"
+echo "    alerts.jsonl contains $(wc -l < "$ALERTS") line(s)"
