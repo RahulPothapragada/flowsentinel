@@ -55,5 +55,9 @@
   "alerting": {
     "json_output": "logs/alerts.jsonl",
     "syslog_facility": "local0"
+  },
+  "health": {
+    "enabled": true,
+    "socket_path": "/tmp/flowsentinel.sock"
   }
 }

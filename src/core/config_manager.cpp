@@ -145,6 +145,18 @@ AlertingConfig parse_alerting(const json& j) {
     return a;
 }
 
+HealthConfig parse_health(const json& j) {
+    require_object(j, "health");
+    reject_unknown_keys(j, {"enabled", "socket_path"}, "health");
+    HealthConfig h;
+    h.enabled = j.value("enabled", h.enabled);
+    h.socket_path = j.value("socket_path", h.socket_path);
+    if (h.enabled && h.socket_path.empty()) {
+        throw ConfigError("'health.socket_path' must be non-empty when health is enabled");
+    }
+    return h;
+}
+
 }  // namespace
 
 Config load_config(const std::string& path) {
@@ -161,8 +173,8 @@ Config load_config(const std::string& path) {
     }
 
     require_object(root, "<root>");
-    reject_unknown_keys(root, {"capture", "logging", "detection", "mitigation", "alerting"},
-                        "<root>");
+    reject_unknown_keys(
+        root, {"capture", "logging", "detection", "mitigation", "alerting", "health"}, "<root>");
 
     Config cfg;
     try {
@@ -171,6 +183,9 @@ Config load_config(const std::string& path) {
         cfg.detection = parse_detection(root.at("detection"));
         cfg.mitigation = parse_mitigation(root.at("mitigation"));
         cfg.alerting = parse_alerting(root.at("alerting"));
+        if (root.contains("health")) {
+            cfg.health = parse_health(root.at("health"));
+        }
     } catch (const json::out_of_range& e) {
         throw ConfigError(std::string("missing required key: ") + e.what());
     } catch (const json::type_error& e) {

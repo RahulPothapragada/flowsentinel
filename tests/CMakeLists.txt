@@ -64,6 +64,14 @@ target_link_libraries(test_icmp_flood
 )
 gtest_discover_tests(test_icmp_flood)
 
+add_executable(test_health_endpoint test_health_endpoint.cpp)
+target_link_libraries(test_health_endpoint
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_health_endpoint)
+
 # --- System / acceptance test ---
 # Builds a helper that synthesises a pcap, then a shell script runs the
 # real flowsentinel binary against it and asserts on log output. This is

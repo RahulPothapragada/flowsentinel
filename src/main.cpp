@@ -15,6 +15,7 @@
 #include "flowsentinel/core/types.hpp"
 #include "flowsentinel/decoder/protocol_decoder.hpp"
 #include "flowsentinel/detection/icmp_flood.hpp"
+#include "flowsentinel/health/health_endpoint.hpp"
 
 namespace {
 
@@ -41,18 +42,29 @@ void format_ipv4(flowsentinel::core::IpV4Addr addr, char* buf, std::size_t bufsi
 // Every captured frame is decoded into PacketInfo, counted by protocol,
 // and (if ICMP) routed through the detector. Alerts are logged as they
 // fire; periodic and final summary lines include detector counters.
+//
+// Two parallel counter sets are maintained:
+//   - Local non-atomic uint64_t for per-protocol breakdowns in the log.
+//   - Atomic counters in `stats_` (shared with the health thread) for
+//     the small subset of fields the health endpoint exposes.
+// The dual-write cost (~5 ns / packet for one relaxed atomic) is
+// acceptable at the rates we currently target.
 class DetectingHandler : public flowsentinel::capture::PacketHandler {
   public:
-    explicit DetectingHandler(flowsentinel::detection::IcmpFloodDetector* icmp_detector) noexcept
-        : icmp_detector_(icmp_detector) {}
+    DetectingHandler(flowsentinel::detection::IcmpFloodDetector* icmp_detector,
+                     flowsentinel::health::Stats& stats) noexcept
+        : icmp_detector_(icmp_detector), stats_(stats) {}
 
     void on_packet(const flowsentinel::core::Timestamp& ts, const std::uint8_t* data,
                    std::size_t cap_len) noexcept override {
         ++packet_count_;
         total_bytes_ += cap_len;
+        stats_.packets.fetch_add(1, std::memory_order_relaxed);
+
         flowsentinel::core::PacketInfo pi;
         if (!flowsentinel::decoder::decode(ts, data, cap_len, pi)) {
             ++malformed_count_;
+            stats_.malformed.fetch_add(1, std::memory_order_relaxed);
         } else {
             switch (pi.protocol) {
                 case flowsentinel::core::Protocol::kIcmp:
@@ -61,6 +73,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                         flowsentinel::core::Alert alert;
                         if (icmp_detector_->on_packet(pi, alert)) {
                             log_alert("ICMP_FLOOD", alert);
+                            stats_.alerts.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
                     break;
@@ -127,6 +140,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
     }
 
     flowsentinel::detection::IcmpFloodDetector* icmp_detector_;
+    flowsentinel::health::Stats& stats_;
     std::uint64_t packet_count_ = 0;
     std::uint64_t total_bytes_ = 0;
     std::uint64_t icmp_count_ = 0;
@@ -209,7 +223,23 @@ int main(int argc, char* argv[]) {
                                 cfg.detection.icmp_flood.window_seconds);
     }
 
-    DetectingHandler handler(icmp_detector.get());
+    flowsentinel::health::Stats stats;
+    std::unique_ptr<flowsentinel::health::HealthEndpoint> health;
+    if (cfg.health.enabled) {
+        health.reset(new flowsentinel::health::HealthEndpoint(cfg.health.socket_path, stats));
+        try {
+            health->start();
+            flowsentinel::log::info("health endpoint listening at unix://{}",
+                                    cfg.health.socket_path);
+        } catch (const flowsentinel::health::HealthError& e) {
+            flowsentinel::log::error("health endpoint failed to start: {}", e.what());
+            // Non-fatal — daemon keeps running without health. Operator
+            // sees the failure in the log and can fix path/permissions.
+            health.reset();
+        }
+    }
+
+    DetectingHandler handler(icmp_detector.get(), stats);
     std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
     try {
         if (pcap_file.empty()) {
@@ -219,6 +249,9 @@ int main(int argc, char* argv[]) {
         }
     } catch (const flowsentinel::capture::CaptureError& e) {
         flowsentinel::log::error("capture open failed: {}", e.what());
+        if (health) {
+            health->stop();
+        }
         flowsentinel::core::shutdown_logger();
         return 1;
     }
@@ -237,6 +270,9 @@ int main(int argc, char* argv[]) {
     }
 
     g_capture.store(nullptr, std::memory_order_relaxed);
+    if (health) {
+        health->stop();
+    }
     flowsentinel::log::info(
         "captured {} packets ({} bytes) icmp={} tcp={} udp={} sctp={} unknown={} malformed={} "
         "alerts={}",

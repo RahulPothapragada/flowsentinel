@@ -39,6 +39,7 @@ endif()
 find_package(spdlog REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
 pkg_check_modules(PCAP REQUIRED IMPORTED_TARGET libpcap)
 
 add_library(flowsentinel_core STATIC
@@ -48,6 +49,7 @@ add_library(flowsentinel_core STATIC
     src/capture/packet_capture.cpp
     src/decoder/protocol_decoder.cpp
     src/detection/icmp_flood.cpp
+    src/health/health_endpoint.cpp
 )
 target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(flowsentinel_core
@@ -55,6 +57,7 @@ target_link_libraries(flowsentinel_core
         nlohmann_json::nlohmann_json
         spdlog::spdlog
         PkgConfig::PCAP
+        Threads::Threads
 )
 
 add_executable(flowsentinel src/main.cpp)

@@ -12,6 +12,16 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-09 — Day 6 (Week 2) — blacklist cap and health endpoint
+- Two mentor-driven simplifications shipped, both small and focused.
+- **Blacklist cap 10000 → 100.** Mentor confirmed the Jio workload sees fewer than 100 distinct concurrent source IPs. Updated `IcmpFloodDetector::kDefaultMaxSources` with a comment pointing to DD-016. Memory budget for the detector tracking map drops from ~1.7 MB to ~17 KB. `untracked_count` remains the safety valve.
+- **Health endpoint (Unix socket, background thread).** New module `flowsentinel::health::{Stats, HealthEndpoint, HealthError}`. One thread, blocking accept, snprintf'd JSON response on each connection. Stats shared with the capture handler via atomic counters (packets/alerts/malformed) updated with `memory_order_relaxed` on the hot path — ~5 ns per packet. Stops cleanly by atomic flag + `shutdown(listen_fd, SHUT_RDWR)` from main; thread join in stop(). Non-fatal start failure (daemon keeps running without endpoint and logs the error).
+- New `health` section in JSON config: `{enabled, socket_path}`. Defaults to disabled with `/tmp/flowsentinel.sock`. Backwards compatible: existing configs without a health section continue to work (parser uses `root.contains("health")`).
+- 4 new unit tests (65 total): start+respond, multiple sequential clients, idempotent stop + destructor, bind failure for unwritable path.
+- End-to-end demo: ran daemon with a 50K-packet 10K-pps pcap; three sequential `nc -U` probes return distinct snapshots showing `packets` climbing, `alerts` crossing to 1 at the threshold, `uptime_seconds` advancing. Exactly the operational shape Jio's monitoring should be able to consume.
+- ADR DD-016 documents the design — why Unix socket over TCP, why one thread, why atomics with relaxed ordering, when to reconsider.
+- **What changes for Jio integration**: the health endpoint sits at the boundary just like the logger does. If their monitoring stack expects something specific (Prometheus, HTTP, in-house format), we swap the `thread_main` body and the wire format — no other module changes. The `Stats` struct stays.
+
 ## 2026-06-08 — Day 5 (Week 2) — C++11 migration
 - Mentor confirmed Jio's codebase is on C++11; we have to match. Single focused refactor commit landing the migration with running commentary so I learn what changed and why.
 - 21 source files touched. Substitutions: nested namespaces split into `namespace X { namespace Y {`; `std::optional<T>` returns replaced with `bool` + reference out-param (matching the style we already used for `parse_ipv4` etc.); `std::string_view` → `const char*`; `std::filesystem` → `std::string` + POSIX `mkdir(2)` / `unlink(2)`; `std::make_unique` → explicit `unique_ptr<T>(new T(...))`; `inline constexpr` → plain `constexpr` at namespace scope; static constexpr class members now have out-of-class definitions; `constexpr` function bodies condensed to single return statements; `std::is_trivially_copyable_v` → `::value`; digit separators (`1'000'000`) → plain decimals; chrono literals (`5000ms`) → `std::chrono::milliseconds(5000)`.

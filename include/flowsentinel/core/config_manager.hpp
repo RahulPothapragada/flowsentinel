@@ -58,12 +58,18 @@ struct AlertingConfig {
     std::string syslog_facility = "local0";
 };
 
+struct HealthConfig {
+    bool enabled = false;
+    std::string socket_path = "/tmp/flowsentinel.sock";
+};
+
 struct Config {
     CaptureConfig capture;
     LoggingConfig logging;
     DetectionConfig detection;
     MitigationConfig mitigation;
     AlertingConfig alerting;
+    HealthConfig health;
 };
 
 class ConfigError : public std::runtime_error {

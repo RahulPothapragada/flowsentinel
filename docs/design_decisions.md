@@ -4,6 +4,28 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-016: Two mentor-driven simplifications — blacklist cap 100, Unix-socket health endpoint
+
+Mentor confirmed two operational facts about Jio's target environment, and both translate to focused code changes:
+
+1. **Blacklist set size is expected to stay below 100 distinct source IPs.** That means our DD-008 worry about an attacker spraying millions of unique sources to OOM the detector tracking map is essentially moot in the deployment target. The detector's tracking map is tightened to match.
+2. **A health/readiness endpoint is required.** Jio's monitoring expects to be able to probe the daemon.
+
+### Cap reduction (`IcmpFloodDetector::kDefaultMaxSources`: 10000 → 100)
+
+- One-line change; `untracked_count` remains the safety valve. If real traffic exceeds 100 concurrent sources the operator sees the counter climb in the health response and decides whether to raise the cap or investigate.
+- Bumps memory budget from `100 × ~170 B ≈ 17 KB` (negligible) — the cap is now sized for the workload, not a paranoid upper bound.
+- DD-008's broader rule still applies: every IP-keyed map must be bounded. We just picked a tighter bound that matches the deployment.
+
+### Health endpoint design
+
+- **Unix domain socket over TCP** for v1. File-system permissions, no port allocation, no firewall rules. `nc -U /tmp/flowsentinel.sock` is the entire client. If Jio later needs remote probing, the bind code is one substitution away (TCP listener bound to localhost).
+- **One thread, blocking accept**. The hot path (capture → decode → detect) stays single-threaded. The health thread does almost nothing — accept, read a few atomics, snprintf, write, close, loop. No locks, no condition variables. Stops cleanly by setting an atomic flag and shutting down the listen fd from another thread (causes the blocking accept to return EINVAL / EBADF and the loop exits).
+- **Atomic counters with `memory_order_relaxed`**. The hot path does `stats_.packets.fetch_add(1, relaxed)`; the health thread does `.load(relaxed)`. One uncontended atomic increment per packet costs ~5 ns on modern CPUs — acceptable at our target rates. The snapshot the health endpoint emits is not a perfect point-in-time consistent view across the three counters (they update independently), and that is fine for a health probe.
+- **Tiny text response** (a single JSON object, max ~200 bytes). No HTTP, no framing, no version negotiation. Reader is `nc -U` or `curl --unix-socket`. Simplicity beats power for a stub.
+- **Non-fatal start failure**. If the socket can't be bound (path collision, permissions), the daemon logs the error and keeps running without the endpoint. A monitoring layer that requires the endpoint will surface the missing socket; the daemon itself stays useful for capture/detection.
+- **Reconsider if/when**: Jio wants remote probes (→ TCP + auth), or wants Prometheus-format metrics (→ add a `/metrics` style format alongside the existing JSON), or wants two endpoints (`/healthz` vs `/readyz` in K8s convention — currently we conflate them).
+
 ## DD-015: Migrated to C++11 per mentor's directive (production code; tests stay at C++14)
 
 - **Decision**: production code (`flowsentinel_core` static library and the `flowsentinel` binary) now compiles strictly against `-std=c++11`. Test code stays at `-std=c++14` because GoogleTest 1.14 requires it transitively. Tests don't ship, so this split is operationally fine.

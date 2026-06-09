@@ -29,7 +29,12 @@ namespace detection {
 //   - Non-ICMP packets: zero allocation, immediate false return.
 class IcmpFloodDetector : public Detector {
   public:
-    static constexpr std::size_t kDefaultMaxSources = 10000;
+    // Mentor's spec for the Jio deployment: fewer than 100 concurrent
+    // distinct source IPs in the active blacklist set. The detector
+    // tracking map is sized to match (DD-016). If a future deployment
+    // sees more sources, this cap should rise — and the operator will
+    // see untracked_count climbing in metrics, which is the signal.
+    static constexpr std::size_t kDefaultMaxSources = 100;
 
     IcmpFloodDetector(std::uint32_t threshold_pps, std::chrono::milliseconds window,
                       std::size_t window_buckets = 10,
