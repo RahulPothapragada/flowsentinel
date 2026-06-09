@@ -12,6 +12,16 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-09 — Day 6 (Week 2, latest+4) — nftables_controller
+- The biggest remaining piece is in. `action::NftablesController` translates "source X tripped a detector" into `add element ip <table> <set> { <ip> timeout <N>s }`. Dry-run is the default per DD-008 — the operator opts into enforce with `mitigation.enforce: true`.
+- Whitelist short-circuits both modes. IP strings parse via `inet_pton` at construction; bad entries throw `NftablesError` at startup (loud, fail-fast).
+- Bootstrap is idempotent (`add table/chain/set` are idempotent in nft; `add rule` isn't, so we `flush chain` first). Hot-path `try_block` is noexcept and catches any runner throw → `kFailed`. spdlog backpressure rule (DD-007) holds: a broken nft never stalls capture.
+- 8 unit tests + new `SystemEnforceMode` system test. The system test puts a fake `nft` script earlier on PATH and asserts the daemon called it with the right bootstrap script + add-element commands when running against the existing ICMP flood pcap. 106 tests total.
+- AlertManager.emit() signature grew an `action` parameter (no longer hardcodes "dry-run"). DetectingHandler now calls `controller.try_block()` first and threads the outcome string through.
+- Config: added `mitigation.enforce: false` field (optional, defaults to false). Schema in alerts.jsonl is unchanged shape; only the `action` value varies between "dry-run" / "block" / "whitelisted" / "block-failed" — downstream SIEM rules pivot on it with no schema migration.
+- DD-022 records the whole design: why nftables (DD-001), why dry-run default (DD-008), why shell-out (vs netlink), why injectable runner (testability without root).
+- **Status**: 11 modules done. Remaining (all should-haves, none must-haves): stats_collector, detection_engine, threshold_manager, traffic_anomaly. The whole detect-alert-block loop is functional and end-to-end-tested.
+
 ## 2026-06-09 — Day 6 (Week 2, latest+3) — alert_manager
 - First non-detector module. `action::AlertManager` persists each Alert to a JSON-lines file (`logs/alerts.jsonl`) AND fires a human warn-level log line through the main logger. Schema fixed: timestamp (ISO-8601 UTC ms), detector, detector_protocol, source_ip, dest_ip, observed_rate_pps, threshold_pps, action.
 - Hot-path-safe `emit(detector_name, display_label, alert)`: noexcept, allocation-free formatting via snprintf into stack buffers, all sink failures swallowed inside the try/catch so they can't stall the capture loop.

@@ -125,13 +125,15 @@ DetectionConfig parse_detection(const json& j) {
 
 MitigationConfig parse_mitigation(const json& j) {
     require_object(j, "mitigation");
-    reject_unknown_keys(j, {"nft_table", "nft_set", "block_duration_seconds", "whitelist"},
+    reject_unknown_keys(j,
+                        {"nft_table", "nft_set", "block_duration_seconds", "whitelist", "enforce"},
                         "mitigation");
     MitigationConfig m;
     m.nft_table = j.value("nft_table", m.nft_table);
     m.nft_set = j.value("nft_set", m.nft_set);
     m.block_duration_seconds = j.value("block_duration_seconds", m.block_duration_seconds);
     m.whitelist = j.value("whitelist", std::vector<std::string>{});
+    m.enforce = j.value("enforce", m.enforce);
     check_positive(m.block_duration_seconds, "mitigation.block_duration_seconds");
     return m;
 }

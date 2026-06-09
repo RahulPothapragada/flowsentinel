@@ -51,6 +51,10 @@ struct MitigationConfig {
     std::string nft_set = "blacklist_v4";
     int block_duration_seconds = 300;
     std::vector<std::string> whitelist;
+    // Dry-run by default per DD-008: log "would block" decisions but
+    // don't touch nftables. Operators flip this only after threshold
+    // tuning has been validated against the dry-run log.
+    bool enforce = false;
 };
 
 struct AlertingConfig {

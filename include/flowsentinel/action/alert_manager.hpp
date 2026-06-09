@@ -60,7 +60,10 @@ class AlertManager {
     // Persist one alert. `detector_name` is the static name from the
     // detector's predicate (e.g. "icmp_flood"). `display_label` is the
     // upper-case label shown in the human log line (e.g. "ICMP_FLOOD").
-    void emit(const char* detector_name, const char* display_label,
+    // `action` is the mitigation outcome string (e.g. "dry-run",
+    // "block", "whitelisted", "block-failed") supplied by the caller
+    // after consulting the nftables controller.
+    void emit(const char* detector_name, const char* display_label, const char* action,
               const core::Alert& alert) noexcept;
 
     // Drain the dedicated JSON-lines logger. Idempotent.

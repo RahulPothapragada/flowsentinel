@@ -95,7 +95,7 @@ TEST_F(AlertManagerTest, EmitWritesParseableJsonLineWithExpectedFields) {
 
     {
         AlertManager mgr(cfg);
-        mgr.emit("icmp_flood", "ICMP_FLOOD", sample_alert());
+        mgr.emit("icmp_flood", "ICMP_FLOOD", "dry-run", sample_alert());
         EXPECT_EQ(mgr.emitted_count(), 1u);
         mgr.shutdown();
     }
@@ -111,6 +111,7 @@ TEST_F(AlertManagerTest, EmitWritesParseableJsonLineWithExpectedFields) {
     EXPECT_EQ(j.at("observed_rate_pps").get<unsigned>(), 1850u);
     EXPECT_EQ(j.at("threshold_pps").get<unsigned>(), 100u);
     EXPECT_EQ(j.at("action").get<std::string>(), "dry-run");
+    // Verifies the action string is threaded through the JSON (not hard-coded).
     // Timestamp ends in Z and starts with a four-digit year.
     const std::string ts = j.at("timestamp").get<std::string>();
     ASSERT_GE(ts.size(), 5u);
@@ -132,7 +133,7 @@ TEST_F(AlertManagerTest, MultipleAlertsAppendMultipleLines) {
         for (int i = 0; i < 5; ++i) {
             Alert a = sample_alert();
             a.observed_rate_pps = static_cast<std::uint32_t>(1000 + i);
-            mgr.emit("syn_flood", "SYN_FLOOD", a);
+            mgr.emit("syn_flood", "SYN_FLOOD", "block", a);
         }
         EXPECT_EQ(mgr.emitted_count(), 5u);
     }
@@ -142,6 +143,7 @@ TEST_F(AlertManagerTest, MultipleAlertsAppendMultipleLines) {
     for (std::size_t i = 0; i < lines.size(); ++i) {
         auto j = nlohmann::json::parse(lines[i]);
         EXPECT_EQ(j.at("detector").get<std::string>(), "syn_flood");
+        EXPECT_EQ(j.at("action").get<std::string>(), "block");
         EXPECT_EQ(j.at("observed_rate_pps").get<unsigned>(), 1000u + static_cast<unsigned>(i));
     }
     rm_rf(dir);
@@ -154,7 +156,7 @@ TEST_F(AlertManagerTest, EmptyJsonOutputPathSkipsFileButHumanLogStillFires) {
     cfg.json_output = "";
 
     AlertManager mgr(cfg);
-    mgr.emit("udp_flood", "UDP_FLOOD", sample_alert());
+    mgr.emit("udp_flood", "UDP_FLOOD", "dry-run", sample_alert());
     EXPECT_EQ(mgr.emitted_count(), 1u);
     EXPECT_TRUE(mgr.jsonl_path().empty());
 }
@@ -177,7 +179,7 @@ TEST_F(AlertManagerTest, ShutdownIsIdempotent) {
     cfg.json_output = jsonl;
 
     AlertManager mgr(cfg);
-    mgr.emit("sctp_flood", "SCTP_FLOOD", sample_alert());
+    mgr.emit("sctp_flood", "SCTP_FLOOD", "dry-run", sample_alert());
     mgr.shutdown();
     mgr.shutdown();  // Second call must be a no-op.
 

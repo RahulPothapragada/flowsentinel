@@ -9,6 +9,7 @@
 #include <string>
 
 #include "flowsentinel/action/alert_manager.hpp"
+#include "flowsentinel/action/nftables_controller.hpp"
 #include "flowsentinel/capture/packet_capture.hpp"
 #include "flowsentinel/core/config_manager.hpp"
 #include "flowsentinel/core/log.hpp"
@@ -54,12 +55,14 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                      flowsentinel::detection::UdpFloodDetector* udp_detector,
                      flowsentinel::detection::SctpFloodDetector* sctp_detector,
                      flowsentinel::action::AlertManager& alert_manager,
+                     flowsentinel::action::NftablesController& controller,
                      flowsentinel::health::Stats& stats) noexcept
         : icmp_detector_(icmp_detector),
           syn_detector_(syn_detector),
           udp_detector_(udp_detector),
           sctp_detector_(sctp_detector),
           alert_manager_(alert_manager),
+          controller_(controller),
           stats_(stats) {}
 
     void on_packet(const flowsentinel::core::Timestamp& ts, const std::uint8_t* data,
@@ -79,7 +82,9 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     if (icmp_detector_ != nullptr) {
                         flowsentinel::core::Alert alert;
                         if (icmp_detector_->on_packet(pi, alert)) {
-                            alert_manager_.emit("icmp_flood", "ICMP_FLOOD", alert);
+                            const auto outcome = controller_.try_block(alert.source_ip);
+                            alert_manager_.emit("icmp_flood", "ICMP_FLOOD",
+                                                flowsentinel::action::to_string(outcome), alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
@@ -89,7 +94,9 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     if (syn_detector_ != nullptr) {
                         flowsentinel::core::Alert alert;
                         if (syn_detector_->on_packet(pi, alert)) {
-                            alert_manager_.emit("syn_flood", "SYN_FLOOD", alert);
+                            const auto outcome = controller_.try_block(alert.source_ip);
+                            alert_manager_.emit("syn_flood", "SYN_FLOOD",
+                                                flowsentinel::action::to_string(outcome), alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
@@ -99,7 +106,9 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     if (udp_detector_ != nullptr) {
                         flowsentinel::core::Alert alert;
                         if (udp_detector_->on_packet(pi, alert)) {
-                            alert_manager_.emit("udp_flood", "UDP_FLOOD", alert);
+                            const auto outcome = controller_.try_block(alert.source_ip);
+                            alert_manager_.emit("udp_flood", "UDP_FLOOD",
+                                                flowsentinel::action::to_string(outcome), alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
@@ -109,7 +118,9 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     if (sctp_detector_ != nullptr) {
                         flowsentinel::core::Alert alert;
                         if (sctp_detector_->on_packet(pi, alert)) {
-                            alert_manager_.emit("sctp_flood", "SCTP_FLOOD", alert);
+                            const auto outcome = controller_.try_block(alert.source_ip);
+                            alert_manager_.emit("sctp_flood", "SCTP_FLOOD",
+                                                flowsentinel::action::to_string(outcome), alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
@@ -175,6 +186,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
     flowsentinel::detection::UdpFloodDetector* udp_detector_;
     flowsentinel::detection::SctpFloodDetector* sctp_detector_;
     flowsentinel::action::AlertManager& alert_manager_;
+    flowsentinel::action::NftablesController& controller_;
     flowsentinel::health::Stats& stats_;
     std::uint64_t packet_count_ = 0;
     std::uint64_t total_bytes_ = 0;
@@ -300,6 +312,17 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    std::unique_ptr<flowsentinel::action::NftablesController> controller;
+    try {
+        controller.reset(new flowsentinel::action::NftablesController(cfg.mitigation));
+        controller->bootstrap();
+    } catch (const flowsentinel::action::NftablesError& e) {
+        flowsentinel::log::error("nftables controller failed: {}", e.what());
+        alert_manager->shutdown();
+        flowsentinel::core::shutdown_logger();
+        return 1;
+    }
+
     flowsentinel::health::Stats stats;
     std::unique_ptr<flowsentinel::health::HealthEndpoint> health;
     if (cfg.health.enabled) {
@@ -317,7 +340,7 @@ int main(int argc, char* argv[]) {
     }
 
     DetectingHandler handler(icmp_detector.get(), syn_detector.get(), udp_detector.get(),
-                             sctp_detector.get(), *alert_manager, stats);
+                             sctp_detector.get(), *alert_manager, *controller, stats);
     std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
     try {
         if (pcap_file.empty()) {
@@ -359,10 +382,11 @@ int main(int argc, char* argv[]) {
     }
     flowsentinel::log::info(
         "captured {} packets ({} bytes) icmp={} tcp={} udp={} sctp={} unknown={} malformed={} "
-        "alerts={}",
+        "alerts={} mitigation[dry_run={} enforced={} whitelisted={} failed={}]",
         handler.packet_count(), handler.total_bytes(), handler.icmp_count(), handler.tcp_count(),
         handler.udp_count(), handler.sctp_count(), handler.unknown_count(),
-        handler.malformed_count(), handler.total_alerts());
+        handler.malformed_count(), handler.total_alerts(), controller->dry_run_count(),
+        controller->enforced_count(), controller->whitelisted_count(), controller->failed_count());
     flowsentinel::log::info("flowsentinel shutting down");
     flowsentinel::core::shutdown_logger();
     return exit_code;

@@ -104,7 +104,7 @@ AlertManager::~AlertManager() {
     shutdown();
 }
 
-void AlertManager::emit(const char* detector_name, const char* display_label,
+void AlertManager::emit(const char* detector_name, const char* display_label, const char* action,
                         const core::Alert& alert) noexcept {
     emitted_.fetch_add(1, std::memory_order_relaxed);
 
@@ -116,8 +116,8 @@ void AlertManager::emit(const char* detector_name, const char* display_label,
     format_iso8601_utc(alert.timestamp, ts, sizeof(ts));
 
     // Human warn-level line — operators read this in the main log.
-    log::warn("{} src={} dst={} observed_rate_pps={} threshold_pps={} action=dry-run",
-              display_label, src, dst, alert.observed_rate_pps, alert.threshold_pps);
+    log::warn("{} src={} dst={} observed_rate_pps={} threshold_pps={} action={}", display_label,
+              src, dst, alert.observed_rate_pps, alert.threshold_pps, action);
 
     if (!active_) {
         return;
@@ -129,9 +129,9 @@ void AlertManager::emit(const char* detector_name, const char* display_label,
     std::snprintf(line, sizeof(line),
                   "{\"timestamp\":\"%s\",\"detector\":\"%s\",\"detector_protocol\":\"%s\","
                   "\"source_ip\":\"%s\",\"dest_ip\":\"%s\",\"observed_rate_pps\":%u,"
-                  "\"threshold_pps\":%u,\"action\":\"dry-run\"}",
+                  "\"threshold_pps\":%u,\"action\":\"%s\"}",
                   ts, detector_name, core::to_string(alert.detector_protocol), src, dst,
-                  alert.observed_rate_pps, alert.threshold_pps);
+                  alert.observed_rate_pps, alert.threshold_pps, action);
 
     try {
         jsonl_logger_->info(line);

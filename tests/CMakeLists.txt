@@ -104,6 +104,14 @@ target_link_libraries(test_alert_manager
 )
 gtest_discover_tests(test_alert_manager)
 
+add_executable(test_nftables_controller test_nftables_controller.cpp)
+target_link_libraries(test_nftables_controller
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_nftables_controller)
+
 # --- System / acceptance test ---
 # Builds a helper that synthesises a pcap, then a shell script runs the
 # real flowsentinel binary against it and asserts on log output. This is
@@ -142,6 +150,13 @@ add_test(
 add_test(
     NAME SystemSctpFlood
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/sctp_flood.sh
+            $<TARGET_FILE:flowsentinel>
+            $<TARGET_FILE:make_test_pcap>
+)
+
+add_test(
+    NAME SystemEnforceMode
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/enforce_mode.sh
             $<TARGET_FILE:flowsentinel>
             $<TARGET_FILE:make_test_pcap>
 )
