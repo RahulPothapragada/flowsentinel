@@ -5,7 +5,7 @@
 //   stride_us — microseconds between consecutive packets.
 //   Default: 1_000_000 (one packet per second, low-rate baseline).
 //   For flood tests, pass a small value: 1000 = 1ms = 1000 pps.
-//   kind — "icmp" (default) or "syn". Selects the synthesised L4 frame.
+//   kind — "icmp" (default), "syn", or "udp". Selects the synthesised L4 frame.
 
 #include <pcap/pcap.h>
 
@@ -63,11 +63,34 @@ std::vector<std::uint8_t> make_tcp_syn() {
     };
 }
 
+// IPv4 + UDP datagram, 20-byte IPv4 header + 8-byte UDP header, no payload.
+// Total IPv4 length = 28.
+std::vector<std::uint8_t> make_udp() {
+    return {
+        // Ethernet
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff,  // dst mac
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55,  // src mac
+        0x08, 0x00,                          // ethertype = IPv4
+        // IPv4
+        0x45, 0x00,              // version=4, ihl=5, dscp=0
+        0x00, 0x1c,              // total length = 28
+        0x00, 0x01, 0x00, 0x00,  // ident, flags+offset
+        0x40, 0x11, 0x00, 0x00,  // ttl=64, proto=UDP(17), checksum=0
+        0xc0, 0xa8, 0x01, 0x32,  // src = 192.168.1.50
+        0xc0, 0xa8, 0x01, 0x0a,  // dst = 192.168.1.10
+        // UDP
+        0x9c, 0x40,  // src port = 40000
+        0x00, 0x35,  // dst port = 53
+        0x00, 0x08,  // length = 8 (header only)
+        0x00, 0x00,  // checksum
+    };
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 3 || argc > 5) {
-        std::fprintf(stderr, "Usage: %s <output_path> <count> [stride_us] [kind=icmp|syn]\n",
+        std::fprintf(stderr, "Usage: %s <output_path> <count> [stride_us] [kind=icmp|syn|udp]\n",
                      argv[0]);
         return 2;
     }
@@ -92,8 +115,10 @@ int main(int argc, char** argv) {
         packet = make_icmp_echo();
     } else if (std::strcmp(kind, "syn") == 0) {
         packet = make_tcp_syn();
+    } else if (std::strcmp(kind, "udp") == 0) {
+        packet = make_udp();
     } else {
-        std::fprintf(stderr, "unknown kind '%s' (expected: icmp|syn)\n", kind);
+        std::fprintf(stderr, "unknown kind '%s' (expected: icmp|syn|udp)\n", kind);
         return 2;
     }
 

@@ -12,6 +12,13 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-09 — Day 6 (Week 2, latest) — UDP flood detector
+- Third flood detector landed: `UdpFloodDetector`. Same per-source bounded-map + sliding-window + edge-trigger shape as icmp/syn, gate is just `protocol == kUdp`. 8 new unit tests + new `SystemUdpFlood` system test (1000 pps UDP burst, threshold 100, asserts `UDP_FLOOD` line). 83 tests total.
+- `make_test_pcap` grew a `udp` kind that emits a 28-byte Ethernet+IPv4+UDP (DNS-shaped) datagram.
+- `DetectingHandler` now owns three detectors; the UDP arm of the protocol switch dispatches the new one. Config plumbing was already in place from earlier; no changes to `config_manager` needed.
+- DD-018 records the decision to land the third concrete instance first and refactor to a shared template after — keeps the abstraction grounded in three real call sites instead of one assumed pattern.
+- **Next**: SCTP-INIT detector (gate on `pi.sctp_has_init`), then the planned shared template refactor, then `alert_manager` to make the alerts go somewhere durable.
+
 ## 2026-06-09 — Day 6 (Week 2, later) — SYN flood detector
 - Second flood detector landed. `SynFloodDetector` reuses the icmp_flood structure (per-source SlidingWindow, edge-trigger flag, refuse-new at the bound) and adds the TCP gate: `(flags & (SYN|ACK)) == SYN`. SYN+ACK, ACK-only, and any non-TCP packet bail out at the top of `on_packet` at zero allocation cost.
 - 9 new unit tests (75 total): below-threshold quiet, above-threshold alert + correct fields, ignores ICMP, ignores SYN+ACK, ignores ACK-only, sources are independent, edge-triggered, re-arms after the rate drops, bounded state refuses-new at cap.

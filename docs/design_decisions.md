@@ -4,6 +4,12 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-018: UDP flood detector — third instance triggers the planned refactor (next commit)
+
+- **Decision**: Add `UdpFloodDetector` as a third near-identical copy of the icmp/syn flood detectors. Gate on `pi.protocol == Protocol::kUdp`; no flag check.
+- **Why now**: This is the third instance of the same shape (per-source SlidingWindow + edge-trigger + refuse-new bounded map + emit Alert). DD-017 noted three instances is where a shared template earns its keep. Land UDP first to lock in the system-test pattern (offline pcap of pure UDP datagrams), then a follow-up refactor folds icmp/syn/udp/sctp into a single `RateBasedFloodDetector<Predicate>` (or template parameter for the protocol+flag gate). Doing the refactor *after* the third concrete instance keeps the abstraction grounded in real usage.
+- **System test**: `tests/system/udp_flood.sh` — same shape as the others. New helper variant `make_test_pcap ... udp` emits a 28-byte Ethernet+IPv4+UDP datagram (DNS-shaped: src=40000, dst=53). 2000 packets at 1ms stride, threshold 100 pps, asserts `UDP_FLOOD` in the log.
+
 ## DD-017: SYN flood detector — gate on (SYN ∧ ¬ACK), reuse icmp_flood structure
 
 - **Decision**: SynFloodDetector counts only TCP segments where the SYN flag is set AND the ACK flag is clear. Everything else (SYN+ACK, ACK-only, RST, payload-carrying segments, non-TCP packets) returns immediately at zero cost. Per-source state, edge-trigger semantics, sliding window, and bounded-map refuse-new behaviour are identical to IcmpFloodDetector (DD-014).

@@ -72,6 +72,14 @@ target_link_libraries(test_syn_flood
 )
 gtest_discover_tests(test_syn_flood)
 
+add_executable(test_udp_flood test_udp_flood.cpp)
+target_link_libraries(test_udp_flood
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_udp_flood)
+
 add_executable(test_health_endpoint test_health_endpoint.cpp)
 target_link_libraries(test_health_endpoint
     PRIVATE
@@ -104,6 +112,13 @@ add_test(
 add_test(
     NAME SystemSynFlood
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/syn_flood.sh
+            $<TARGET_FILE:flowsentinel>
+            $<TARGET_FILE:make_test_pcap>
+)
+
+add_test(
+    NAME SystemUdpFlood
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/udp_flood.sh
             $<TARGET_FILE:flowsentinel>
             $<TARGET_FILE:make_test_pcap>
 )
