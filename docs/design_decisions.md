@@ -4,6 +4,18 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-020: Collapse the four flood detectors into RateBasedFloodDetector<Predicate>
+
+- **Decision**: All four per-source rate-based flood detectors (ICMP, SYN, UDP, SCTP-INIT) share a single class template `RateBasedFloodDetector<Predicate>`. The `Predicate` is a stateless type carrying three things: the per-packet gate (`static bool matches(const PacketInfo&)`), the protocol stamped on emitted Alerts (`static constexpr Protocol kProtocol`), and the human-readable detector name (`static constexpr const char* kName`). Existing user-facing class names — `IcmpFloodDetector`, `SynFloodDetector`, `UdpFloodDetector`, `SctpFloodDetector` — are preserved as `using` aliases so `main.cpp` and every test file are untouched.
+- **Why now**: The fourth concrete instance arrived in DD-019. DD-018 had already pre-committed to the refactor at the third. Holding off any longer would have meant copy-pasting the body again for the next detector class (e.g. DNS amplification), at which point the abstraction would be obvious in hindsight and the bug surface (did I copy the gate correctly? did I update *all four* when the alert struct changed?) would already have grown teeth.
+- **Why a stateless type parameter, not std::function or a function pointer**:
+  - `std::function` allocates on construction (small-object optimisation isn't guaranteed) and prevents inlining the gate into `on_packet`. Both violate DD-008.
+  - A function pointer prevents inlining the gate. Measurable at Mpps.
+  - A stateless type with static methods inlines fully — the generated assembly for `RateBasedFloodDetector<IcmpFloodPredicate>::on_packet` is identical to the hand-written `IcmpFloodDetector::on_packet` it replaced.
+- **Why a class template per predicate, not a runtime-configured single class**: A runtime-configured single class would route the gate through an indirect call per packet *and* needs to store the alert protocol / name in member variables — still allocation-free but slower than constexpr substitution. The template version pays its cost at compile time and runs at the same speed as the manual inlined version.
+- **Cost paid**: All test files now instantiate template specialisations, which slightly inflates compile time (~50 ms / TU on the dev box) and produces four full copies of the body in the binary (~3 KB extra `.text`). Both negligible.
+- **Net diff**: −461 lines (509 deletions, 48 insertions). Four `.cpp` files removed. Four headers reduced from ~70 lines each to ~20. The new `rate_based_flood_detector.hpp` is ~120 lines including doc comments.
+
 ## DD-019: SCTP-INIT flood detector — gate on (kSctp ∧ sctp_has_init), fourth concrete instance
 
 - **Decision**: `SctpFloodDetector` counts only SCTP packets whose first chunk is INIT (the connection-setup chunk, analogue of TCP SYN). DATA / SACK / HEARTBEAT chunks on established associations are not counted. The decoder already exposes `pi.sctp_has_init` (DD-013); the detector just trusts that flag.

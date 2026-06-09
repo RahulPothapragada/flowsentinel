@@ -12,6 +12,13 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-09 — Day 6 (Week 2, latest+2) — flood detectors collapsed into a template
+- Refactor only — no behaviour change. All four flood detectors (ICMP, SYN, UDP, SCTP-INIT) are now `using` aliases of `RateBasedFloodDetector<Predicate>`. The `Predicate` is a stateless type carrying the gate, alert protocol, and detector name as constexpr statics; the compiler inlines all of it into `on_packet`.
+- 4 `.cpp` files deleted, 4 headers shrunk to ~20 lines each, one new `rate_based_flood_detector.hpp` holds the shared body. Net: **−461 lines** (509 deletions / 48 insertions) while every test still passes (92/92).
+- Tests and `main.cpp` were not touched — the public class names are preserved by the aliases. That's the strongest signal the refactor was clean.
+- DD-020 records the design (predicate-type-carrying, why not std::function, why not a runtime-configured single class, what the cost is).
+- **Next**: `alert_manager` — first non-detector module. Persists Alerts to a JSON-lines file (for SIEM ingest) and a syslog facility. Sets up the seam that `nftables_controller` will hang off later.
+
 ## 2026-06-09 — Day 6 (Week 2, latest+1) — SCTP-INIT flood detector
 - Fourth and final flood detector landed: `SctpFloodDetector`. Gate is `protocol == kSctp && sctp_has_init`. DATA / SACK / HEARTBEAT chunks on established associations don't count — only the INIT chunk (connection-setup, telecom signalling).
 - 8 new unit tests + new `SystemSctpFlood` system test. 92 tests total.
