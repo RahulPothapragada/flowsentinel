@@ -5,7 +5,7 @@
 //   stride_us — microseconds between consecutive packets.
 //   Default: 1_000_000 (one packet per second, low-rate baseline).
 //   For flood tests, pass a small value: 1000 = 1ms = 1000 pps.
-//   kind — "icmp" (default), "syn", or "udp". Selects the synthesised L4 frame.
+//   kind — "icmp" (default), "syn", "udp", or "sctp". Selects the synthesised L4 frame.
 
 #include <pcap/pcap.h>
 
@@ -63,6 +63,34 @@ std::vector<std::uint8_t> make_tcp_syn() {
     };
 }
 
+// IPv4 + SCTP common header (12 bytes) + INIT chunk header (4 bytes,
+// chunk type=1=INIT). Total IPv4 length = 20 + 12 + 4 = 36. The detector
+// only inspects the first chunk type, so the INIT body is omitted.
+std::vector<std::uint8_t> make_sctp_init() {
+    return {
+        // Ethernet
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff,  // dst mac
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55,  // src mac
+        0x08, 0x00,                          // ethertype = IPv4
+        // IPv4
+        0x45, 0x00,              // version=4, ihl=5, dscp=0
+        0x00, 0x24,              // total length = 36
+        0x00, 0x01, 0x00, 0x00,  // ident, flags+offset
+        0x40, 0x84, 0x00, 0x00,  // ttl=64, proto=SCTP(132), checksum=0
+        0xc0, 0xa8, 0x01, 0x32,  // src = 192.168.1.50
+        0xc0, 0xa8, 0x01, 0x0a,  // dst = 192.168.1.10
+        // SCTP common header (12)
+        0x0b, 0x59,              // src port = 2905 (Diameter)
+        0x0b, 0x59,              // dst port = 2905
+        0x00, 0x00, 0x00, 0x01,  // verification tag
+        0x00, 0x00, 0x00, 0x00,  // checksum
+        // SCTP chunk header (4) — INIT
+        0x01,        // type = 1 (INIT)
+        0x00,        // flags
+        0x00, 0x04,  // length = 4 (header only)
+    };
+}
+
 // IPv4 + UDP datagram, 20-byte IPv4 header + 8-byte UDP header, no payload.
 // Total IPv4 length = 28.
 std::vector<std::uint8_t> make_udp() {
@@ -90,7 +118,8 @@ std::vector<std::uint8_t> make_udp() {
 
 int main(int argc, char** argv) {
     if (argc < 3 || argc > 5) {
-        std::fprintf(stderr, "Usage: %s <output_path> <count> [stride_us] [kind=icmp|syn|udp]\n",
+        std::fprintf(stderr,
+                     "Usage: %s <output_path> <count> [stride_us] [kind=icmp|syn|udp|sctp]\n",
                      argv[0]);
         return 2;
     }
@@ -117,8 +146,10 @@ int main(int argc, char** argv) {
         packet = make_tcp_syn();
     } else if (std::strcmp(kind, "udp") == 0) {
         packet = make_udp();
+    } else if (std::strcmp(kind, "sctp") == 0) {
+        packet = make_sctp_init();
     } else {
-        std::fprintf(stderr, "unknown kind '%s' (expected: icmp|syn|udp)\n", kind);
+        std::fprintf(stderr, "unknown kind '%s' (expected: icmp|syn|udp|sctp)\n", kind);
         return 2;
     }
 

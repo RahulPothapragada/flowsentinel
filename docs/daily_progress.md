@@ -12,6 +12,14 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-09 — Day 6 (Week 2, latest+1) — SCTP-INIT flood detector
+- Fourth and final flood detector landed: `SctpFloodDetector`. Gate is `protocol == kSctp && sctp_has_init`. DATA / SACK / HEARTBEAT chunks on established associations don't count — only the INIT chunk (connection-setup, telecom signalling).
+- 8 new unit tests + new `SystemSctpFlood` system test. 92 tests total.
+- `make_test_pcap` now emits a 36-byte Ethernet+IPv4+SCTP-common-header+INIT-chunk frame when called with `kind=sctp`. The detector reads only the first chunk type, so the INIT body is omitted (4-byte chunk header is enough).
+- `DetectingHandler` now owns all four detectors. SCTP arm of the switch dispatches the new one.
+- Four flood detectors now share ~95% of their bodies. DD-019 flags the next commit as the shared template refactor — `RateBasedFloodDetector<Predicate>` with a per-protocol gate.
+- **Next**: shared template refactor (icmp/syn/udp/sctp folded into one class), then `alert_manager` so detections persist to a JSON-lines file + syslog instead of just a log line.
+
 ## 2026-06-09 — Day 6 (Week 2, latest) — UDP flood detector
 - Third flood detector landed: `UdpFloodDetector`. Same per-source bounded-map + sliding-window + edge-trigger shape as icmp/syn, gate is just `protocol == kUdp`. 8 new unit tests + new `SystemUdpFlood` system test (1000 pps UDP burst, threshold 100, asserts `UDP_FLOOD` line). 83 tests total.
 - `make_test_pcap` grew a `udp` kind that emits a 28-byte Ethernet+IPv4+UDP (DNS-shaped) datagram.

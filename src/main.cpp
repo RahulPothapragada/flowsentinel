@@ -15,6 +15,7 @@
 #include "flowsentinel/core/types.hpp"
 #include "flowsentinel/decoder/protocol_decoder.hpp"
 #include "flowsentinel/detection/icmp_flood.hpp"
+#include "flowsentinel/detection/sctp_flood.hpp"
 #include "flowsentinel/detection/syn_flood.hpp"
 #include "flowsentinel/detection/udp_flood.hpp"
 #include "flowsentinel/health/health_endpoint.hpp"
@@ -57,10 +58,12 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
     DetectingHandler(flowsentinel::detection::IcmpFloodDetector* icmp_detector,
                      flowsentinel::detection::SynFloodDetector* syn_detector,
                      flowsentinel::detection::UdpFloodDetector* udp_detector,
+                     flowsentinel::detection::SctpFloodDetector* sctp_detector,
                      flowsentinel::health::Stats& stats) noexcept
         : icmp_detector_(icmp_detector),
           syn_detector_(syn_detector),
           udp_detector_(udp_detector),
+          sctp_detector_(sctp_detector),
           stats_(stats) {}
 
     void on_packet(const flowsentinel::core::Timestamp& ts, const std::uint8_t* data,
@@ -107,6 +110,13 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     break;
                 case flowsentinel::core::Protocol::kSctp:
                     ++sctp_count_;
+                    if (sctp_detector_ != nullptr) {
+                        flowsentinel::core::Alert alert;
+                        if (sctp_detector_->on_packet(pi, alert)) {
+                            log_alert("SCTP_FLOOD", alert);
+                            stats_.alerts.fetch_add(1, std::memory_order_relaxed);
+                        }
+                    }
                     break;
                 case flowsentinel::core::Protocol::kUnknown:
                     ++unknown_count_;
@@ -157,6 +167,9 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
         if (udp_detector_ != nullptr) {
             total += udp_detector_->alert_count();
         }
+        if (sctp_detector_ != nullptr) {
+            total += sctp_detector_->alert_count();
+        }
         return total;
     }
 
@@ -174,6 +187,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
     flowsentinel::detection::IcmpFloodDetector* icmp_detector_;
     flowsentinel::detection::SynFloodDetector* syn_detector_;
     flowsentinel::detection::UdpFloodDetector* udp_detector_;
+    flowsentinel::detection::SctpFloodDetector* sctp_detector_;
     flowsentinel::health::Stats& stats_;
     std::uint64_t packet_count_ = 0;
     std::uint64_t total_bytes_ = 0;
@@ -277,6 +291,16 @@ int main(int argc, char* argv[]) {
                                 cfg.detection.udp_flood.window_seconds);
     }
 
+    std::unique_ptr<flowsentinel::detection::SctpFloodDetector> sctp_detector;
+    if (cfg.detection.sctp_flood.enabled) {
+        sctp_detector.reset(new flowsentinel::detection::SctpFloodDetector(
+            static_cast<std::uint32_t>(cfg.detection.sctp_flood.threshold_pps),
+            std::chrono::seconds(cfg.detection.sctp_flood.window_seconds)));
+        flowsentinel::log::info("sctp_flood detector: threshold={} pps window={} s",
+                                cfg.detection.sctp_flood.threshold_pps,
+                                cfg.detection.sctp_flood.window_seconds);
+    }
+
     flowsentinel::health::Stats stats;
     std::unique_ptr<flowsentinel::health::HealthEndpoint> health;
     if (cfg.health.enabled) {
@@ -293,7 +317,8 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    DetectingHandler handler(icmp_detector.get(), syn_detector.get(), udp_detector.get(), stats);
+    DetectingHandler handler(icmp_detector.get(), syn_detector.get(), udp_detector.get(),
+                             sctp_detector.get(), stats);
     std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
     try {
         if (pcap_file.empty()) {

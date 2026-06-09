@@ -4,6 +4,13 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-019: SCTP-INIT flood detector — gate on (kSctp ∧ sctp_has_init), fourth concrete instance
+
+- **Decision**: `SctpFloodDetector` counts only SCTP packets whose first chunk is INIT (the connection-setup chunk, analogue of TCP SYN). DATA / SACK / HEARTBEAT chunks on established associations are not counted. The decoder already exposes `pi.sctp_has_init` (DD-013); the detector just trusts that flag.
+- **Why INIT only**: A flood of SCTP DATA against an established association is "noisy customer" traffic, not an attack — and treating it as one would block legitimate Diameter/SIGTRAN signalling flows in Jio's core network, which is exactly the false-positive class DD-008 warns against. The INIT chunk is what consumes association-setup state on the gateway and is the actual abuse vector.
+- **System test**: `tests/system/sctp_flood.sh` — 36-byte Ethernet+IPv4+SCTP-common+INIT-chunk frame at 1 ms stride, 100 pps threshold, asserts `SCTP_FLOOD` in the log. Same shape as the prior three.
+- **All four flood detectors now share ~95% of their bodies.** The shared template refactor (flagged in DD-017/DD-018) lands next: a `RateBasedFloodDetector<Predicate>` where the predicate is the per-protocol gate. Holds off only to keep this commit focused.
+
 ## DD-018: UDP flood detector — third instance triggers the planned refactor (next commit)
 
 - **Decision**: Add `UdpFloodDetector` as a third near-identical copy of the icmp/syn flood detectors. Gate on `pi.protocol == Protocol::kUdp`; no flag check.
