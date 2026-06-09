@@ -1,10 +1,11 @@
 // Tiny helper for system tests. Writes N copies of a fixed
-// Ethernet+IPv4+ICMP-echo packet to a pcap file.
+// Ethernet+IPv4+(ICMP|TCP-SYN) packet to a pcap file.
 //
-// Usage: make_test_pcap <output_path> <count> [stride_us]
+// Usage: make_test_pcap <output_path> <count> [stride_us] [kind]
 //   stride_us — microseconds between consecutive packets.
 //   Default: 1_000_000 (one packet per second, low-rate baseline).
 //   For flood tests, pass a small value: 1000 = 1ms = 1000 pps.
+//   kind — "icmp" (default) or "syn". Selects the synthesised L4 frame.
 
 #include <pcap/pcap.h>
 
@@ -35,11 +36,39 @@ std::vector<std::uint8_t> make_icmp_echo() {
     };
 }
 
+// IPv4 + TCP segment with the SYN flag set (no ACK). 20-byte IPv4 header
+// + 20-byte TCP header, no payload. Total IPv4 length = 40.
+std::vector<std::uint8_t> make_tcp_syn() {
+    return {
+        // Ethernet
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff,  // dst mac
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55,  // src mac
+        0x08, 0x00,                          // ethertype = IPv4
+        // IPv4
+        0x45, 0x00,              // version=4, ihl=5, dscp=0
+        0x00, 0x28,              // total length = 40
+        0x00, 0x01, 0x00, 0x00,  // ident, flags+offset
+        0x40, 0x06, 0x00, 0x00,  // ttl=64, proto=TCP(6), checksum=0
+        0xc0, 0xa8, 0x01, 0x32,  // src = 192.168.1.50
+        0xc0, 0xa8, 0x01, 0x0a,  // dst = 192.168.1.10
+        // TCP
+        0x9c, 0x40,              // src port = 40000
+        0x00, 0x50,              // dst port = 80
+        0x00, 0x00, 0x00, 0x01,  // seq = 1
+        0x00, 0x00, 0x00, 0x00,  // ack = 0
+        0x50,                    // data offset = 5 (20 bytes), reserved
+        0x02,                    // flags: SYN
+        0x20, 0x00,              // window
+        0x00, 0x00, 0x00, 0x00,  // checksum, urgent
+    };
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 3 && argc != 4) {
-        std::fprintf(stderr, "Usage: %s <output_path> <count> [stride_us]\n", argv[0]);
+    if (argc < 3 || argc > 5) {
+        std::fprintf(stderr, "Usage: %s <output_path> <count> [stride_us] [kind=icmp|syn]\n",
+                     argv[0]);
         return 2;
     }
     const char* path = argv[1];
@@ -48,13 +77,24 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "count must be >= 0\n");
         return 2;
     }
-    long stride_us = 1000000;  // default: 1s apart
-    if (argc == 4) {
+    long stride_us = 1000000;
+    if (argc >= 4) {
         stride_us = std::atol(argv[3]);
         if (stride_us <= 0) {
             std::fprintf(stderr, "stride_us must be > 0\n");
             return 2;
         }
+    }
+    const char* kind = (argc == 5) ? argv[4] : "icmp";
+
+    std::vector<std::uint8_t> packet;
+    if (std::strcmp(kind, "icmp") == 0) {
+        packet = make_icmp_echo();
+    } else if (std::strcmp(kind, "syn") == 0) {
+        packet = make_tcp_syn();
+    } else {
+        std::fprintf(stderr, "unknown kind '%s' (expected: icmp|syn)\n", kind);
+        return 2;
     }
 
     pcap_t* dead = pcap_open_dead(DLT_EN10MB, 65535);
@@ -69,7 +109,6 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const auto packet = make_icmp_echo();
     for (int i = 0; i < count; ++i) {
         struct pcap_pkthdr hdr {};
         const long us_offset = static_cast<long>(i) * stride_us;

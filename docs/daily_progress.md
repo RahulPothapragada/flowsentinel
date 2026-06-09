@@ -12,6 +12,14 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-09 — Day 6 (Week 2, later) — SYN flood detector
+- Second flood detector landed. `SynFloodDetector` reuses the icmp_flood structure (per-source SlidingWindow, edge-trigger flag, refuse-new at the bound) and adds the TCP gate: `(flags & (SYN|ACK)) == SYN`. SYN+ACK, ACK-only, and any non-TCP packet bail out at the top of `on_packet` at zero allocation cost.
+- 9 new unit tests (75 total): below-threshold quiet, above-threshold alert + correct fields, ignores ICMP, ignores SYN+ACK, ignores ACK-only, sources are independent, edge-triggered, re-arms after the rate drops, bounded state refuses-new at cap.
+- Extended `make_test_pcap` with a `kind` arg (`icmp` | `syn`) — the same helper now emits an Ethernet+IPv4+TCP-SYN frame when asked. Added `tests/system/syn_flood.sh`: synthesises 2000 SYN packets at 1ms stride, configures the daemon with only `syn_flood` enabled at threshold 100 pps, asserts a `SYN_FLOOD` log line appears. Registered as `SystemSynFlood` in ctest. Passes locally.
+- `DetectingHandler` now owns both detectors and dispatches per protocol; `total_alerts()` aggregates across them. `--config <path>` flow unchanged for callers.
+- DD-017 documents the design (SYN/ACK gate, why no template yet, system test approach).
+- **Next**: UDP flood detector (basically identical, no flag gate), then SCTP-INIT (gate on `sctp_has_init`), or skip ahead to nftables_controller for first end-to-end mitigation in dry-run mode.
+
 ## 2026-06-09 — Day 6 (Week 2) — blacklist cap and health endpoint
 - Two mentor-driven simplifications shipped, both small and focused.
 - **Blacklist cap 10000 → 100.** Mentor confirmed the Jio workload sees fewer than 100 distinct concurrent source IPs. Updated `IcmpFloodDetector::kDefaultMaxSources` with a comment pointing to DD-016. Memory budget for the detector tracking map drops from ~1.7 MB to ~17 KB. `untracked_count` remains the safety valve.

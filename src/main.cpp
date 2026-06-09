@@ -15,6 +15,7 @@
 #include "flowsentinel/core/types.hpp"
 #include "flowsentinel/decoder/protocol_decoder.hpp"
 #include "flowsentinel/detection/icmp_flood.hpp"
+#include "flowsentinel/detection/syn_flood.hpp"
 #include "flowsentinel/health/health_endpoint.hpp"
 
 namespace {
@@ -38,10 +39,11 @@ void format_ipv4(flowsentinel::core::IpV4Addr addr, char* buf, std::size_t bufsi
                   (addr >> 8) & 0xff, addr & 0xff);
 }
 
-// Handler wired to the protocol decoder and the ICMP flood detector.
+// Handler wired to the protocol decoder and the enabled detectors.
 // Every captured frame is decoded into PacketInfo, counted by protocol,
-// and (if ICMP) routed through the detector. Alerts are logged as they
-// fire; periodic and final summary lines include detector counters.
+// and routed through any detector that cares about that protocol.
+// Alerts are logged as they fire; periodic and final summary lines
+// include detector counters.
 //
 // Two parallel counter sets are maintained:
 //   - Local non-atomic uint64_t for per-protocol breakdowns in the log.
@@ -52,8 +54,9 @@ void format_ipv4(flowsentinel::core::IpV4Addr addr, char* buf, std::size_t bufsi
 class DetectingHandler : public flowsentinel::capture::PacketHandler {
   public:
     DetectingHandler(flowsentinel::detection::IcmpFloodDetector* icmp_detector,
+                     flowsentinel::detection::SynFloodDetector* syn_detector,
                      flowsentinel::health::Stats& stats) noexcept
-        : icmp_detector_(icmp_detector), stats_(stats) {}
+        : icmp_detector_(icmp_detector), syn_detector_(syn_detector), stats_(stats) {}
 
     void on_packet(const flowsentinel::core::Timestamp& ts, const std::uint8_t* data,
                    std::size_t cap_len) noexcept override {
@@ -79,6 +82,13 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     break;
                 case flowsentinel::core::Protocol::kTcp:
                     ++tcp_count_;
+                    if (syn_detector_ != nullptr) {
+                        flowsentinel::core::Alert alert;
+                        if (syn_detector_->on_packet(pi, alert)) {
+                            log_alert("SYN_FLOOD", alert);
+                            stats_.alerts.fetch_add(1, std::memory_order_relaxed);
+                        }
+                    }
                     break;
                 case flowsentinel::core::Protocol::kUdp:
                     ++udp_count_;
@@ -125,7 +135,14 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
         return malformed_count_;
     }
     std::uint64_t total_alerts() const noexcept {
-        return icmp_detector_ != nullptr ? icmp_detector_->alert_count() : 0;
+        std::uint64_t total = 0;
+        if (icmp_detector_ != nullptr) {
+            total += icmp_detector_->alert_count();
+        }
+        if (syn_detector_ != nullptr) {
+            total += syn_detector_->alert_count();
+        }
+        return total;
     }
 
   private:
@@ -140,6 +157,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
     }
 
     flowsentinel::detection::IcmpFloodDetector* icmp_detector_;
+    flowsentinel::detection::SynFloodDetector* syn_detector_;
     flowsentinel::health::Stats& stats_;
     std::uint64_t packet_count_ = 0;
     std::uint64_t total_bytes_ = 0;
@@ -212,7 +230,7 @@ int main(int argc, char* argv[]) {
         flowsentinel::log::info("mode=offline pcap_file={}", pcap_file);
     }
 
-    // Build the ICMP flood detector if enabled in config.
+    // Build per-protocol flood detectors if enabled in config.
     std::unique_ptr<flowsentinel::detection::IcmpFloodDetector> icmp_detector;
     if (cfg.detection.icmp_flood.enabled) {
         icmp_detector.reset(new flowsentinel::detection::IcmpFloodDetector(
@@ -221,6 +239,16 @@ int main(int argc, char* argv[]) {
         flowsentinel::log::info("icmp_flood detector: threshold={} pps window={} s",
                                 cfg.detection.icmp_flood.threshold_pps,
                                 cfg.detection.icmp_flood.window_seconds);
+    }
+
+    std::unique_ptr<flowsentinel::detection::SynFloodDetector> syn_detector;
+    if (cfg.detection.syn_flood.enabled) {
+        syn_detector.reset(new flowsentinel::detection::SynFloodDetector(
+            static_cast<std::uint32_t>(cfg.detection.syn_flood.threshold_pps),
+            std::chrono::seconds(cfg.detection.syn_flood.window_seconds)));
+        flowsentinel::log::info("syn_flood detector: threshold={} pps window={} s",
+                                cfg.detection.syn_flood.threshold_pps,
+                                cfg.detection.syn_flood.window_seconds);
     }
 
     flowsentinel::health::Stats stats;
@@ -239,7 +267,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    DetectingHandler handler(icmp_detector.get(), stats);
+    DetectingHandler handler(icmp_detector.get(), syn_detector.get(), stats);
     std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
     try {
         if (pcap_file.empty()) {

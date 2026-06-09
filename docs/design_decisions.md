@@ -4,6 +4,13 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-017: SYN flood detector — gate on (SYN ∧ ¬ACK), reuse icmp_flood structure
+
+- **Decision**: SynFloodDetector counts only TCP segments where the SYN flag is set AND the ACK flag is clear. Everything else (SYN+ACK, ACK-only, RST, payload-carrying segments, non-TCP packets) returns immediately at zero cost. Per-source state, edge-trigger semantics, sliding window, and bounded-map refuse-new behaviour are identical to IcmpFloodDetector (DD-014).
+- **Why**: The attack vector is the half-open SYN — a fresh connection attempt the server must queue. SYN+ACK is the server's own reply; counting it would mean alerting on someone *else's* SYN flood reflecting back at us, which is a separate analysis. ACK-only and data segments belong to established flows and aren't the SYN-flood signal. The single-line flag check `(flags & (SYN|ACK)) == SYN` keeps the dispatch zero-allocation and branch-predictable.
+- **Why not a shared `RateBasedDetector<Protocol>` template now**: Three flood detectors with near-identical bodies is the threshold where a template starts to earn its keep, not two. UDP and SCTP-INIT come next; if their per-protocol gates stay one-liners the template lands then. Premature now, justified after the third instance — same rule from the broader codebase.
+- **System test**: extended `make_test_pcap` with a `kind` argument so the same helper emits either an ICMP echo or a TCP SYN at a configurable stride. `tests/system/syn_flood.sh` runs the daemon offline against a 1000-pps SYN burst with `syn_flood.threshold_pps=100` and asserts a `SYN_FLOOD` line appears in the log. Same shape as `icmp_flood.sh`.
+
 ## DD-016: Two mentor-driven simplifications — blacklist cap 100, Unix-socket health endpoint
 
 Mentor confirmed two operational facts about Jio's target environment, and both translate to focused code changes:
