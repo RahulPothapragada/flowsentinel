@@ -3,9 +3,11 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 #include "flowsentinel/core/config_manager.hpp"
 #include "flowsentinel/core/types.hpp"
@@ -82,6 +84,11 @@ class NftablesController {
     // Per-alert action. Hot-path-callable. Never throws.
     BlockOutcome try_block(core::IpV4Addr source_ip) noexcept;
 
+    // Live whitelist update without restart. Called by ThresholdManager
+    // on SIGHUP. Bad entries throw NftablesError; in that case the
+    // current whitelist is preserved untouched.
+    void reconfigure_whitelist(const std::vector<std::string>& whitelist);
+
     // Telemetry — printed in the summary log line and surfaced through
     // the health endpoint (later commit).
     std::uint64_t dry_run_count() const noexcept {
@@ -106,6 +113,7 @@ class NftablesController {
     std::string nft_table_;
     std::string nft_set_;
     int block_duration_seconds_;
+    mutable std::mutex whitelist_mutex_;
     std::unordered_set<core::IpV4Addr> whitelist_;
     NftRunner runner_;
     std::atomic<std::uint64_t> dry_run_{0};

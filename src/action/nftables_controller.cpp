@@ -84,6 +84,22 @@ NftablesController::NftablesController(const core::MitigationConfig& cfg, NftRun
     }
 }
 
+void NftablesController::reconfigure_whitelist(const std::vector<std::string>& whitelist) {
+    // Parse into a temporary first so a bad entry doesn't corrupt the
+    // live whitelist mid-replacement.
+    std::unordered_set<core::IpV4Addr> next;
+    next.reserve(whitelist.size());
+    for (const std::string& s : whitelist) {
+        core::IpV4Addr ip = 0;
+        if (!parse_ipv4(s, ip)) {
+            throw NftablesError("invalid IP in mitigation.whitelist: '" + s + "'");
+        }
+        next.insert(ip);
+    }
+    std::lock_guard<std::mutex> lk(whitelist_mutex_);
+    whitelist_.swap(next);
+}
+
 void NftablesController::bootstrap() {
     if (!enforce_) {
         log::info("nftables controller: mode=dry-run (no kernel state will be touched)");
@@ -112,9 +128,12 @@ void NftablesController::bootstrap() {
 }
 
 BlockOutcome NftablesController::try_block(core::IpV4Addr source_ip) noexcept {
-    if (whitelist_.find(source_ip) != whitelist_.end()) {
-        whitelisted_.fetch_add(1, std::memory_order_relaxed);
-        return BlockOutcome::kWhitelisted;
+    {
+        std::lock_guard<std::mutex> lk(whitelist_mutex_);
+        if (whitelist_.find(source_ip) != whitelist_.end()) {
+            whitelisted_.fetch_add(1, std::memory_order_relaxed);
+            return BlockOutcome::kWhitelisted;
+        }
     }
 
     if (!enforce_) {

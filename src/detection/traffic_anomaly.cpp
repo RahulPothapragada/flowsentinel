@@ -88,8 +88,13 @@ TrafficAnomalyDetector::~TrafficAnomalyDetector() {
 }
 
 void TrafficAnomalyDetector::start() {
-    if (!cfg_.enabled) {
-        return;
+    core::TrafficAnomalyConfig snap;
+    {
+        std::lock_guard<std::mutex> lk(cfg_mutex_);
+        if (!cfg_.enabled) {
+            return;
+        }
+        snap = cfg_;
     }
     if (running_.exchange(true, std::memory_order_acq_rel)) {
         return;
@@ -97,8 +102,8 @@ void TrafficAnomalyDetector::start() {
     log::info(
         "traffic_anomaly detector: interface={} window={}s drop_threshold={} "
         "error_threshold={} spike_x={} conn_failure_threshold={}",
-        interface_, cfg_.window_seconds, cfg_.packet_drop_threshold, cfg_.packet_error_threshold,
-        cfg_.traffic_spike_multiplier, cfg_.conn_failure_threshold);
+        interface_, snap.window_seconds, snap.packet_drop_threshold, snap.packet_error_threshold,
+        snap.traffic_spike_multiplier, snap.conn_failure_threshold);
     thread_ = std::thread(&TrafficAnomalyDetector::thread_main, this);
 }
 
@@ -132,7 +137,26 @@ void TrafficAnomalyDetector::emit_alert(const char* detector_name, const char* d
     alerts_fired_.fetch_add(1, std::memory_order_relaxed);
 }
 
+void TrafficAnomalyDetector::reconfigure(const core::TrafficAnomalyConfig& new_cfg) noexcept {
+    std::lock_guard<std::mutex> lk(cfg_mutex_);
+    // Preserve enabled flag from constructor — operators can't flip the
+    // detector on/off mid-run via reload. window_seconds is also frozen
+    // because the polling thread's wait interval was captured at start().
+    const bool was_enabled = cfg_.enabled;
+    const int orig_window = cfg_.window_seconds;
+    cfg_ = new_cfg;
+    cfg_.enabled = was_enabled;
+    cfg_.window_seconds = orig_window;
+}
+
 int TrafficAnomalyDetector::poll_once() {
+    // Snapshot of config under lock so we don't tear during the poll
+    // even if reconfigure() fires concurrently.
+    core::TrafficAnomalyConfig cfg_snapshot;
+    {
+        std::lock_guard<std::mutex> lk(cfg_mutex_);
+        cfg_snapshot = cfg_;
+    }
     int fired = 0;
     InterfaceCounters cur{};
     if (!proc_reader_(interface_, cur)) {
@@ -159,26 +183,26 @@ int TrafficAnomalyDetector::poll_once() {
     const std::uint64_t pkt_delta = cur_packets - last_packets_;
     const std::uint64_t rst_delta = cur_rsts - last_rsts_;
 
-    if (cfg_.packet_drop_threshold > 0 &&
-        drop_delta > static_cast<std::uint64_t>(cfg_.packet_drop_threshold)) {
+    if (cfg_snapshot.packet_drop_threshold > 0 &&
+        drop_delta > static_cast<std::uint64_t>(cfg_snapshot.packet_drop_threshold)) {
         emit_alert("traffic_anomaly_drops", "TRAFFIC_DROPS", drop_delta,
-                   static_cast<std::uint64_t>(cfg_.packet_drop_threshold));
+                   static_cast<std::uint64_t>(cfg_snapshot.packet_drop_threshold));
         ++fired;
     }
-    if (cfg_.packet_error_threshold > 0 &&
-        err_delta > static_cast<std::uint64_t>(cfg_.packet_error_threshold)) {
+    if (cfg_snapshot.packet_error_threshold > 0 &&
+        err_delta > static_cast<std::uint64_t>(cfg_snapshot.packet_error_threshold)) {
         emit_alert("traffic_anomaly_errors", "TRAFFIC_ERRORS", err_delta,
-                   static_cast<std::uint64_t>(cfg_.packet_error_threshold));
+                   static_cast<std::uint64_t>(cfg_snapshot.packet_error_threshold));
         ++fired;
     }
-    if (cfg_.conn_failure_threshold > 0 &&
-        rst_delta > static_cast<std::uint64_t>(cfg_.conn_failure_threshold)) {
+    if (cfg_snapshot.conn_failure_threshold > 0 &&
+        rst_delta > static_cast<std::uint64_t>(cfg_snapshot.conn_failure_threshold)) {
         emit_alert("traffic_anomaly_conn_failures", "CONN_FAILURES", rst_delta,
-                   static_cast<std::uint64_t>(cfg_.conn_failure_threshold));
+                   static_cast<std::uint64_t>(cfg_snapshot.conn_failure_threshold));
         ++fired;
     }
 
-    if (cfg_.traffic_spike_multiplier > 0.0) {
+    if (cfg_snapshot.traffic_spike_multiplier > 0.0) {
         if (packet_rate_history_.size() >= kSpikeMinSamples) {
             std::uint64_t sum = 0;
             for (std::uint64_t v : packet_rate_history_) {
@@ -187,9 +211,10 @@ int TrafficAnomalyDetector::poll_once() {
             const double baseline =
                 static_cast<double>(sum) / static_cast<double>(packet_rate_history_.size());
             if (baseline > 0.0 &&
-                static_cast<double>(pkt_delta) > baseline * cfg_.traffic_spike_multiplier) {
-                emit_alert("traffic_anomaly_spike", "TRAFFIC_SPIKE", pkt_delta,
-                           static_cast<std::uint64_t>(baseline * cfg_.traffic_spike_multiplier));
+                static_cast<double>(pkt_delta) > baseline * cfg_snapshot.traffic_spike_multiplier) {
+                emit_alert(
+                    "traffic_anomaly_spike", "TRAFFIC_SPIKE", pkt_delta,
+                    static_cast<std::uint64_t>(baseline * cfg_snapshot.traffic_spike_multiplier));
                 ++fired;
             }
         }
@@ -206,7 +231,12 @@ int TrafficAnomalyDetector::poll_once() {
 }
 
 void TrafficAnomalyDetector::thread_main() noexcept {
-    const auto window = std::chrono::seconds(cfg_.window_seconds > 0 ? cfg_.window_seconds : 10);
+    int window_secs = 10;
+    {
+        std::lock_guard<std::mutex> lk(cfg_mutex_);
+        window_secs = cfg_.window_seconds > 0 ? cfg_.window_seconds : 10;
+    }
+    const auto window = std::chrono::seconds(window_secs);
     while (running_.load(std::memory_order_acquire)) {
         try {
             poll_once();

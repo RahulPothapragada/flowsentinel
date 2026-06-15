@@ -100,6 +100,12 @@ class TrafficAnomalyDetector {
     // Returns the number of alerts emitted by this call.
     int poll_once();
 
+    // Live update of thresholds without restarting the daemon. Called by
+    // ThresholdManager on SIGHUP. Polling-thread reads cfg_ under a mutex
+    // so the swap is atomic from its perspective. Baseline state (last
+    // counters, packet history) is preserved across reload.
+    void reconfigure(const core::TrafficAnomalyConfig& new_cfg) noexcept;
+
     std::uint64_t alert_count() const noexcept {
         return alerts_fired_.load(std::memory_order_relaxed);
     }
@@ -112,6 +118,7 @@ class TrafficAnomalyDetector {
     void emit_alert(const char* detector_name, const char* display_label, std::uint64_t observed,
                     std::uint64_t threshold) noexcept;
 
+    mutable std::mutex cfg_mutex_;
     core::TrafficAnomalyConfig cfg_;
     std::string interface_;
     const health::Stats& shared_stats_;

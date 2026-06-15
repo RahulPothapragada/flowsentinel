@@ -12,6 +12,17 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-15 — Day 12 (Week 2, later) — threshold_manager (SIGHUP live reload)
+- **Mentor's spec is now 100% complete.** The last must-have — live threshold reload without daemon restart — shipped. `engine::ThresholdManager` watches an atomic flag set by the SIGHUP handler, re-parses the config from disk on its own thread, and applies threshold + whitelist updates to all registered components.
+- Hot-path changes: `RateBasedFloodDetector::threshold_pps_` is now `std::atomic<uint32_t>` — one relaxed load per packet, inlines to a single MOV. Pre-change was a plain int read; ABI-compatible because the layout is internal. SIGHUP-side cost: one atomic store, ~ns.
+- TrafficAnomalyDetector grows a mutex around its config so the polling thread takes a snapshot at the top of each poll. Lock cost is negligible at 1-10s cadence.
+- NftablesController whitelist is now mutex-protected with atomic-or-bust replacement on reload (parse all entries into a temporary set first; throw before touching the live set if any IP is malformed).
+- Bad config on reload → keep current state, log loud error, increment `reload_failure_count_`. Daemon does NOT exit on a bad reload. Test pins this.
+- 8 unit tests (122 total): reload applies single + multi-detector thresholds, malformed config preserves state, missing file fails cleanly, async-signal-safe request_reload + background thread wake-up, multi-reload sequence, whitelist add/remove, bad whitelist preserves old.
+- main.cpp installs SIGHUP handler; handler does the minimum (one atomic store via `g_threshold_manager.load()->request_reload()`). All non-async-signal-safe work happens on the manager's own thread.
+- DD-024 records the design: why watcher thread vs signal-handler work, why atomic threshold for the hot path, why mutex for the slow paths, fail-safe semantics, what's reloadable vs what requires restart.
+- **Status**: All 12 mentor must-haves done. Production-grade lift begins next: libmnl netlink swap (kill the fork tax), then multi-threaded RSS-aware capture, security hardening, Prometheus + Grafana.
+
 ## 2026-06-15 — Day 12 (Week 2) — traffic_anomaly
 - Resumed after a rest. Mentor's spec on the deliverable shifted: standalone prototype + comprehensive documentation, not Jio-codebase integration. Same code; different audience. We push for "production-ready reference daemon" instead of "Jio-internal component" — same engineering bar, more creative freedom on stack choices.
 - `detection::TrafficAnomalyDetector` shipped — last mentor must-have detector. Poll-based (own thread, wakes every window_seconds), reads `/proc/net/dev` + shared atomic counters + a TCP RST counter the hot path increments. Four thresholds: drops, errors, conn-failures (RSTs), spike (current window vs rolling baseline).

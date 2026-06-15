@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -78,7 +79,12 @@ class RateBasedFloodDetector : public Detector {
         state.window.record(pi.timestamp);
 
         const double rate = state.window.rate_per_second(pi.timestamp);
-        const bool over_threshold = rate >= static_cast<double>(threshold_pps_);
+        // One atomic relaxed load per packet — threshold can be updated
+        // by ThresholdManager via reconfigure() without restarting the
+        // daemon. The load is essentially free; the reload write happens
+        // at most once per SIGHUP.
+        const std::uint32_t threshold = threshold_pps_.load(std::memory_order_relaxed);
+        const bool over_threshold = rate >= static_cast<double>(threshold);
 
         if (!over_threshold) {
             state.is_alerting = false;
@@ -96,9 +102,21 @@ class RateBasedFloodDetector : public Detector {
         out_alert.source_ip = pi.source_ip;
         out_alert.dest_ip = pi.dest_ip;
         out_alert.observed_rate_pps = static_cast<std::uint32_t>(rate);
-        out_alert.threshold_pps = threshold_pps_;
+        out_alert.threshold_pps = threshold;
         out_alert.detector_protocol = Predicate::kProtocol;
         return true;
+    }
+
+    // Live update of the threshold without restarting the daemon. Called
+    // by ThresholdManager on SIGHUP reload. Per-source tracking state is
+    // preserved; the next packet from each source naturally re-evaluates
+    // against the new threshold via the atomic load in on_packet.
+    void reconfigure(std::uint32_t new_threshold_pps) noexcept {
+        threshold_pps_.store(new_threshold_pps, std::memory_order_relaxed);
+    }
+
+    std::uint32_t threshold_pps() const noexcept {
+        return threshold_pps_.load(std::memory_order_relaxed);
     }
 
     const char* name() const noexcept override {
@@ -124,7 +142,7 @@ class RateBasedFloodDetector : public Detector {
             : window(w, buckets), is_alerting(false) {}
     };
 
-    std::uint32_t threshold_pps_;
+    std::atomic<std::uint32_t> threshold_pps_;
     std::chrono::milliseconds window_;
     std::size_t window_buckets_;
     std::size_t max_tracked_sources_;

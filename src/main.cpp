@@ -21,6 +21,7 @@
 #include "flowsentinel/detection/syn_flood.hpp"
 #include "flowsentinel/detection/traffic_anomaly.hpp"
 #include "flowsentinel/detection/udp_flood.hpp"
+#include "flowsentinel/engine/threshold_manager.hpp"
 #include "flowsentinel/health/health_endpoint.hpp"
 
 namespace {
@@ -29,11 +30,22 @@ namespace {
 // Plain pointer (not atomic shared_ptr) — we set it after construction
 // and clear it before destruction.
 std::atomic<flowsentinel::capture::PacketCapture*> g_capture{nullptr};
+std::atomic<flowsentinel::engine::ThresholdManager*> g_threshold_manager{nullptr};
 
 extern "C" void handle_signal(int /*sig*/) {
     auto* capture = g_capture.load(std::memory_order_relaxed);
     if (capture != nullptr) {
         capture->stop();
+    }
+}
+
+// SIGHUP: nudge the ThresholdManager to reload its config. The handler
+// performs one atomic store — that's it. All non-async-signal-safe work
+// happens on the manager's own watcher thread.
+extern "C" void handle_sighup(int /*sig*/) {
+    auto* mgr = g_threshold_manager.load(std::memory_order_relaxed);
+    if (mgr != nullptr) {
+        mgr->request_reload();
     }
 }
 
@@ -377,9 +389,20 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    flowsentinel::engine::ThresholdManager threshold_manager(config_path);
+    threshold_manager.register_icmp_detector(icmp_detector.get());
+    threshold_manager.register_syn_detector(syn_detector.get());
+    threshold_manager.register_udp_detector(udp_detector.get());
+    threshold_manager.register_sctp_detector(sctp_detector.get());
+    threshold_manager.register_traffic_anomaly(traffic_anomaly.get());
+    threshold_manager.register_controller(controller.get());
+    threshold_manager.start();
+    g_threshold_manager.store(&threshold_manager, std::memory_order_relaxed);
+
     g_capture.store(capture.get(), std::memory_order_relaxed);
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
+    std::signal(SIGHUP, handle_sighup);
 
     flowsentinel::log::info("entering capture loop");
     int exit_code = 0;
@@ -391,6 +414,8 @@ int main(int argc, char* argv[]) {
     }
 
     g_capture.store(nullptr, std::memory_order_relaxed);
+    g_threshold_manager.store(nullptr, std::memory_order_relaxed);
+    threshold_manager.stop();
     if (health) {
         health->stop();
     }
