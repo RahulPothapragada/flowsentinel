@@ -125,15 +125,20 @@ DetectionConfig parse_detection(const json& j) {
 
 MitigationConfig parse_mitigation(const json& j) {
     require_object(j, "mitigation");
-    reject_unknown_keys(j,
-                        {"nft_table", "nft_set", "block_duration_seconds", "whitelist", "enforce"},
-                        "mitigation");
+    reject_unknown_keys(
+        j, {"nft_table", "nft_set", "block_duration_seconds", "whitelist", "enforce", "backend"},
+        "mitigation");
     MitigationConfig m;
     m.nft_table = j.value("nft_table", m.nft_table);
     m.nft_set = j.value("nft_set", m.nft_set);
     m.block_duration_seconds = j.value("block_duration_seconds", m.block_duration_seconds);
     m.whitelist = j.value("whitelist", std::vector<std::string>{});
     m.enforce = j.value("enforce", m.enforce);
+    m.backend = j.value("backend", m.backend);
+    if (m.backend != "shell" && m.backend != "netlink") {
+        throw ConfigError("'mitigation.backend' must be 'shell' or 'netlink' (got '" + m.backend +
+                          "')");
+    }
     check_positive(m.block_duration_seconds, "mitigation.block_duration_seconds");
     return m;
 }

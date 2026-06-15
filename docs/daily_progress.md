@@ -12,6 +12,18 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-15 — Day 12 (Week 2, latest) — libmnl netlink backend + policy/mechanism split
+- First piece of the production-grade lift after the mentor-spec close-out: refactored NftablesController into pure policy + injected NftBackend mechanism. Two backends ship: ShellNftBackend (popen, what we had) and NetlinkNftBackend (libmnl + libnftnl direct kernel talk).
+- Backend selectable via `mitigation.backend` config field. Default `"netlink"`; `"shell"` available for hardened hosts without libnftnl.
+- The netlink backend uses real libnftnl APIs: nftnl_set_elem_alloc + NFTNL_SET_ELEM_KEY/TIMEOUT, batched into NFT_MSG_NEWSETELEM, sent via mnl_socket_sendto with NLM_F_ACK, drained ACKs with mnl_cb_run. EEXIST treated as success (refresh-timeout semantics on the kernel side).
+- Bootstrap stays shell-based even in the netlink backend (drop-rule expression encoding via libnftnl is verbose; runs once; popen tax is irrelevant there). DD-025 explains the policy/mechanism split decision.
+- NftBackend methods became non-noexcept (libnftnl + std::string can throw on bad_alloc; controller's try_block IS noexcept and catches anything). All test mocks updated.
+- New system test SystemNetlinkBackend: exercises real netlink path against the kernel, creates a uniquely-named test table, runs flood pcap in enforce mode, verifies via `nft list set` that the flooder source landed in the blacklist. Skips gracefully when CAP_NET_ADMIN isn't ambient (so CI without privileges still passes).
+- Existing SystemEnforceMode pinned to `backend: "shell"` so fake-nft-on-PATH still works.
+- 124 tests total (was 122; one new system test, controller tests refactored to use mock backend).
+- DD-025 records: why policy/mechanism split, why netlink default, why bootstrap stays shell, why mutex-not-per-thread sockets, why EEXIST = success, why not noexcept.
+- **Next**: multi-threaded RSS-aware capture, then security hardening (cap bounding, seccomp), then Prometheus + Grafana.
+
 ## 2026-06-15 — Day 12 (Week 2, later) — threshold_manager (SIGHUP live reload)
 - **Mentor's spec is now 100% complete.** The last must-have — live threshold reload without daemon restart — shipped. `engine::ThresholdManager` watches an atomic flag set by the SIGHUP handler, re-parses the config from disk on its own thread, and applies threshold + whitelist updates to all registered components.
 - Hot-path changes: `RateBasedFloodDetector::threshold_pps_` is now `std::atomic<uint32_t>` — one relaxed load per packet, inlines to a single MOV. Pre-change was a plain int read; ABI-compatible because the layout is internal. SIGHUP-side cost: one atomic store, ~ns.

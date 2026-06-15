@@ -41,6 +41,8 @@ find_package(nlohmann_json REQUIRED)
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 pkg_check_modules(PCAP REQUIRED IMPORTED_TARGET libpcap)
+pkg_check_modules(MNL REQUIRED IMPORTED_TARGET libmnl)
+pkg_check_modules(NFTNL REQUIRED IMPORTED_TARGET libnftnl)
 
 add_library(flowsentinel_core STATIC
     src/core/config_manager.cpp
@@ -51,6 +53,8 @@ add_library(flowsentinel_core STATIC
     src/health/health_endpoint.cpp
     src/action/alert_manager.cpp
     src/action/nftables_controller.cpp
+    src/action/shell_nft_backend.cpp
+    src/action/netlink_nft_backend.cpp
     src/detection/traffic_anomaly.cpp
     src/engine/threshold_manager.cpp
 )
@@ -60,6 +64,8 @@ target_link_libraries(flowsentinel_core
         nlohmann_json::nlohmann_json
         spdlog::spdlog
         PkgConfig::PCAP
+        PkgConfig::MNL
+        PkgConfig::NFTNL
         Threads::Threads
 )
 

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "flowsentinel/action/alert_manager.hpp"
+#include "flowsentinel/action/nft_backend.hpp"
 #include "flowsentinel/action/nftables_controller.hpp"
 #include "flowsentinel/core/config_manager.hpp"
 #include "flowsentinel/core/logger.hpp"
@@ -122,7 +123,22 @@ class ThresholdManagerTest : public ::testing::Test {
         MitigationConfig mcfg;
         mcfg.enforce = false;
         mcfg.whitelist = {"127.0.0.1"};
-        controller_.reset(new NftablesController(mcfg, [](const std::string&) { return true; }));
+        // A trivial always-succeeds backend; the threshold manager tests
+        // only care about the whitelist plumbing, not nft mechanics.
+        struct AlwaysOkBackend : flowsentinel::action::NftBackend {
+            bool bootstrap(const std::string&, const std::string&) override {
+                return true;
+            }
+            bool add_element(const std::string&, const std::string&, flowsentinel::core::IpV4Addr,
+                             std::uint32_t) override {
+                return true;
+            }
+            const char* name() const noexcept override {
+                return "ok";
+            }
+        };
+        controller_.reset(new NftablesController(
+            mcfg, std::unique_ptr<flowsentinel::action::NftBackend>(new AlwaysOkBackend())));
     }
 
     void TearDown() override {

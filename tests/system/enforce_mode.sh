@@ -74,6 +74,7 @@ cat > "$CONFIG" <<EOF
     "nft_set": "blacklist_v4_test",
     "block_duration_seconds": 300,
     "enforce": true,
+    "backend": "shell",
     "whitelist": []
   },
   "alerting": { "json_output": "$ALERTS", "syslog_facility": "local0" }

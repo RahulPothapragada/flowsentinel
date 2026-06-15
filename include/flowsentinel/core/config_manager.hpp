@@ -55,6 +55,12 @@ struct MitigationConfig {
     // don't touch nftables. Operators flip this only after threshold
     // tuning has been validated against the dry-run log.
     bool enforce = false;
+    // "netlink" (default) talks libmnl + libnftnl direct to the kernel
+    // for per-alert add_element. "shell" pipes nft scripts through
+    // popen("nft -f -"). See DD-025 for the tradeoffs. Bootstrap is
+    // shell-based in both backends because the drop-rule expression is
+    // cleaner via nft and only runs once.
+    std::string backend = "netlink";
 };
 
 struct AlertingConfig {

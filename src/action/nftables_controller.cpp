@@ -2,10 +2,10 @@
 
 #include <arpa/inet.h>
 
-#include <cstdio>
-#include <cstdlib>
 #include <utility>
 
+#include "flowsentinel/action/netlink_nft_backend.hpp"
+#include "flowsentinel/action/shell_nft_backend.hpp"
 #include "flowsentinel/core/log.hpp"
 
 namespace flowsentinel {
@@ -13,16 +13,6 @@ namespace action {
 
 namespace {
 
-// Format a host-order IPv4 address into the caller's buffer as a
-// dotted-quad string. Allocation-free.
-void format_ipv4(core::IpV4Addr addr, char* buf, std::size_t bufsize) noexcept {
-    std::snprintf(buf, bufsize, "%u.%u.%u.%u", (addr >> 24) & 0xff, (addr >> 16) & 0xff,
-                  (addr >> 8) & 0xff, addr & 0xff);
-}
-
-// Parse a dotted-quad into a host-order IpV4Addr. Returns true on
-// success, false if the string isn't a valid IPv4 address. Used at
-// construction time; not hot-path.
 bool parse_ipv4(const std::string& s, core::IpV4Addr& out) {
     in_addr addr{};
     if (::inet_pton(AF_INET, s.c_str(), &addr) != 1) {
@@ -32,21 +22,14 @@ bool parse_ipv4(const std::string& s, core::IpV4Addr& out) {
     return true;
 }
 
-// Default runner: pipe the script through `nft -f -`. Pre-pend "2>&1"
-// in the command line so any nft error message reaches our log via
-// pclose's exit status (we don't capture stderr separately — the bench
-// is intentionally simple for v1).
-bool default_nft_runner(const std::string& script) {
-    FILE* pipe = ::popen("nft -f - 2>&1", "w");
-    if (pipe == nullptr) {
-        return false;
+std::unique_ptr<NftBackend> make_backend(const std::string& kind) {
+    if (kind == "shell") {
+        return std::unique_ptr<NftBackend>(new ShellNftBackend());
     }
-    const std::size_t written = std::fwrite(script.data(), 1, script.size(), pipe);
-    const int rc = ::pclose(pipe);
-    if (written != script.size()) {
-        return false;
-    }
-    return rc == 0;
+    // Default: netlink. Anything unrecognised falls back to netlink with
+    // a loud config-load error elsewhere; the controller doesn't double-
+    // validate here.
+    return std::unique_ptr<NftBackend>(new NetlinkNftBackend());
 }
 
 }  // namespace
@@ -66,14 +49,15 @@ const char* to_string(BlockOutcome o) noexcept {
 }
 
 NftablesController::NftablesController(const core::MitigationConfig& cfg)
-    : NftablesController(cfg, &default_nft_runner) {}
+    : NftablesController(cfg, make_backend(cfg.backend)) {}
 
-NftablesController::NftablesController(const core::MitigationConfig& cfg, NftRunner runner)
+NftablesController::NftablesController(const core::MitigationConfig& cfg,
+                                       std::unique_ptr<NftBackend> backend)
     : enforce_(cfg.enforce),
       nft_table_(cfg.nft_table),
       nft_set_(cfg.nft_set),
-      block_duration_seconds_(cfg.block_duration_seconds),
-      runner_(std::move(runner)) {
+      block_duration_seconds_(static_cast<std::uint32_t>(cfg.block_duration_seconds)),
+      backend_(std::move(backend)) {
     whitelist_.reserve(cfg.whitelist.size());
     for (const std::string& s : cfg.whitelist) {
         core::IpV4Addr ip = 0;
@@ -84,9 +68,11 @@ NftablesController::NftablesController(const core::MitigationConfig& cfg, NftRun
     }
 }
 
+const char* NftablesController::backend_name() const noexcept {
+    return backend_ != nullptr ? backend_->name() : "none";
+}
+
 void NftablesController::reconfigure_whitelist(const std::vector<std::string>& whitelist) {
-    // Parse into a temporary first so a bad entry doesn't corrupt the
-    // live whitelist mid-replacement.
     std::unordered_set<core::IpV4Addr> next;
     next.reserve(whitelist.size());
     for (const std::string& s : whitelist) {
@@ -105,26 +91,14 @@ void NftablesController::bootstrap() {
         log::info("nftables controller: mode=dry-run (no kernel state will be touched)");
         return;
     }
-
-    // `add table` and `add set` are idempotent in nft. `add rule` is
-    // NOT — every call appends another copy. Flush the chain before
-    // re-adding the rule so re-running bootstrap stays a no-op.
-    std::string script;
-    script.reserve(256);
-    script += "add table ip " + nft_table_ + "\n";
-    script += "add chain ip " + nft_table_ + " input { type filter hook input priority filter; }\n";
-    script += "add set ip " + nft_table_ + " " + nft_set_ + " { type ipv4_addr; flags timeout; }\n";
-    script += "flush chain ip " + nft_table_ + " input\n";
-    script += "add rule ip " + nft_table_ + " input ip saddr @" + nft_set_ + " drop\n";
-
-    if (!runner_(script)) {
-        throw NftablesError(
-            "nft bootstrap script failed; check that the daemon has CAP_NET_ADMIN "
-            "and the nft binary is on PATH");
+    if (!backend_->bootstrap(nft_table_, nft_set_)) {
+        throw NftablesError(std::string("nft bootstrap failed via backend '") + backend_->name() +
+                            "'; check CAP_NET_ADMIN and that the nft binary is on PATH");
     }
     log::info(
-        "nftables controller: mode=enforce table={} set={} block_duration={}s whitelist_size={}",
-        nft_table_, nft_set_, block_duration_seconds_, whitelist_.size());
+        "nftables controller: mode=enforce backend={} table={} set={} block_duration={}s "
+        "whitelist_size={}",
+        backend_->name(), nft_table_, nft_set_, block_duration_seconds_, whitelist_.size());
 }
 
 BlockOutcome NftablesController::try_block(core::IpV4Addr source_ip) noexcept {
@@ -141,20 +115,9 @@ BlockOutcome NftablesController::try_block(core::IpV4Addr source_ip) noexcept {
         return BlockOutcome::kDryRun;
     }
 
-    char ip_buf[16];
-    format_ipv4(source_ip, ip_buf, sizeof(ip_buf));
-
-    // One-line nft script: add the element with a per-element timeout.
-    // Adding an already-present element is idempotent and refreshes the
-    // timeout — exactly what we want when a flooder keeps tripping the
-    // detector every window.
-    char script[160];
-    std::snprintf(script, sizeof(script), "add element ip %s %s { %s timeout %ds }\n",
-                  nft_table_.c_str(), nft_set_.c_str(), ip_buf, block_duration_seconds_);
-
     bool ok = false;
     try {
-        ok = runner_(script);
+        ok = backend_->add_element(nft_table_, nft_set_, source_ip, block_duration_seconds_);
     } catch (...) {
         ok = false;
     }

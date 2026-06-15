@@ -176,3 +176,13 @@ add_test(
             $<TARGET_FILE:flowsentinel>
             $<TARGET_FILE:make_test_pcap>
 )
+
+# Integration test that exercises the real libmnl/libnftnl netlink path
+# against the kernel. Skips itself (exit 0) when CAP_NET_ADMIN or the
+# nft binary is unavailable so CI without privileges still passes.
+add_test(
+    NAME SystemNetlinkBackend
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/netlink_backend.sh
+            $<TARGET_FILE:flowsentinel>
+            $<TARGET_FILE:make_test_pcap>
+)
