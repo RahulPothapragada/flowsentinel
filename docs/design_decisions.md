@@ -4,6 +4,22 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-027: Security hardening via systemd unit, not programmatic dropping
+
+- **Decision**: The daemon's security policy lives entirely in `deploy/systemd/flowsentinel.service`. No `setuid()` calls, no programmatic `cap_set_proc()`, no `libseccomp` filter compiled into the binary. The binary runs with whatever capabilities + filesystem isolation systemd hands it.
+- **Why systemd, not in-binary**: replicating the systemd security profile in C code would add ~300 lines of libcap + libseccomp boilerplate, two extra build deps, and (worst) a SECOND place where the security policy lives. When the unit and the in-binary code disagree, which wins? Operators reading the unit would have a false sense of what's enforced. Defence-in-depth fails if the depth contradicts itself.
+- **What the unit enforces** (full list in `docs/threat_model.md`):
+  - **Identity**: `User=flowsentinel` (system user, no shell, no home).
+  - **Capabilities**: `CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN` — everything else dropped at exec. `NoNewPrivileges=yes` prevents setuid escalation.
+  - **Filesystem**: `ProtectSystem=strict` + `ReadWritePaths=/var/log/flowsentinel /run/flowsentinel /var/lib/flowsentinel`. The daemon cannot write its own binary, can't read `/etc/shadow`, can't reach SSH keys.
+  - **Process**: `MemoryDenyWriteExecute=yes` (no JIT shellcode), `LockPersonality=yes`, `RestrictRealtime=yes`, `TasksMax=512` (no fork bomb).
+  - **Network**: `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET` — no Bluetooth, no CAN, no obscure sockets to pivot through.
+  - **Syscalls**: `SystemCallFilter=@system-service` as the base, then `~@privileged @resources @mount @clock @cpu-emulation @debug @raw-io @reboot @swap @obsolete @module`. Errors return EPERM rather than SIGSYS so the daemon logs sink failures instead of crashing on unexpected library calls.
+- **What this does NOT defend against**: a root-equivalent attacker on the same host (kernel game over), supply-chain compromise of libnftnl that abuses CAP_NET_ADMIN to modify unrelated firewall rules, hardware-level attacks. These are explicitly out of scope and documented in the threat model so operators know where the boundary is.
+- **Non-systemd deployments** (Docker, custom init) are responsible for replicating the policy. `deploy/README.md` maps each systemd directive to its Docker equivalent (`--cap-drop=ALL --cap-add=NET_RAW --cap-add=NET_ADMIN`, `--security-opt=no-new-privileges:true`, `--read-only`, etc.). We don't ship a Docker image; that's a downstream packaging concern.
+- **Regression guard**: `tests/system/systemd_unit.sh` greps for the presence of every required hardening directive. If a future refactor of the unit drops `NoNewPrivileges=yes` (or any other directive in the required-list), the system test fails and the change cannot land green. Catches accidental security regression without needing systemd to be installed on the CI host.
+- **The threat model document** (`docs/threat_model.md`) grades threats by `likelihood × blast_radius` and ties each mitigation back to a systemd directive or DD entry. Read it before tightening or loosening any single policy choice — context matters.
+
 ## DD-026: Multi-worker capture via PACKET_FANOUT + per-thread detector state
 
 - **Decision**: `capture::CapturePool` owns N `PacketCapture` instances on the same interface. The underlying AF_PACKET socket of each is configured with `PACKET_FANOUT` against a shared group ID, so the kernel distributes incoming packets among the workers. Each worker runs on its own `std::thread`; workers can be CPU-pinned via `cfg.capture.cpu_affinity`. Each worker has its own `PacketHandler` (in our case, `DetectingHandler`) holding its own per-protocol detector instances. Offline mode (`--pcap-file`) forces a single worker because pcap files are sequential.

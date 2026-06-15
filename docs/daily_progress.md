@@ -12,6 +12,17 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-15 — Day 12 (Week 2, latest+2) — security hardening via systemd unit + threat model
+- Third piece of the production-grade lift. The daemon's security policy now lives in `deploy/systemd/flowsentinel.service` with defence-in-depth: non-root user, capability bounding (only CAP_NET_RAW + CAP_NET_ADMIN), filesystem isolation, syscall filtering, address-family restrictions, memory-deny-write-execute, no-new-privileges, locked personality, tasks/files/proc limits.
+- Companion files: `deploy/systemd/flowsentinel.sysusers` creates the system user; `deploy/systemd/flowsentinel.tmpfiles` creates the runtime/log/state directories with correct ownership and modes. `deploy/README.md` documents installation + Docker equivalents for non-systemd deployments.
+- Decision: hardening lives in the unit, NOT in the binary. Rationale documented in DD-027. Single source of truth for security policy; no risk of unit and code disagreeing.
+- New `docs/threat_model.md` enumerates threats graded by likelihood × blast-radius. T1–T6 covered: attacker-controlled bytes, CPU exhaustion, operator misconfig, supply-chain, post-exploit lateral movement, local Unix socket access. Explicit out-of-scope list keeps the document honest.
+- Regression guard system test `SystemSystemdUnit`: greps for every required hardening directive in the unit. Refactor accidentally drops `NoNewPrivileges=yes`? Test fails, can't ship. Runs without needing systemd installed on the host.
+- 127 tests passing (was 126).
+- DD-027 captures the full design: why systemd not in-binary, what's enforced, what's out of scope, how non-systemd deployments replicate the policy.
+- **Status**: capture (multi-worker), mitigation (netlink + shell backends), policy (SIGHUP reload), security (systemd hardening) all in place. The daemon is now production-deployable on RHEL 9.4 with a clean security model.
+- **Next**: Prometheus exporter — `/metrics` over HTTP for observability integration — then the Grafana dashboard JSON + docker-compose observability profile to wrap up Week 2.
+
 ## 2026-06-15 — Day 12 (Week 2, latest+1) — multi-worker capture with PACKET_FANOUT + NUMA pinning
 - Second piece of the production-grade lift. `capture::CapturePool` owns N `PacketCapture` instances on the same interface, each with AF_PACKET PACKET_FANOUT configured against a shared group ID. Kernel distributes packets across workers; each worker runs on its own thread; optional CPU affinity via `cfg.capture.cpu_affinity`.
 - Per-thread detector state — each worker has its own DetectingHandler holding its own per-protocol detectors. No locking on the hot path. ThresholdManager grew to vector-per-detector registration so SIGHUP reloads all worker instances atomically.

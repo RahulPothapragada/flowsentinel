@@ -1,0 +1,13 @@
+# systemd-tmpfiles configuration for FlowSentinel's runtime + log dirs.
+#
+# StateDirectory, RuntimeDirectory, LogsDirectory in the .service unit
+# also create these at unit-start, but we ship explicit tmpfiles config
+# so the directories exist with the right perms even before the unit
+# has been started for the first time (e.g. an operator who's pre-
+# placing alerts.jsonl tail-ship config under /var/log/flowsentinel).
+#
+# Type  Path                       Mode  User           Group          Age  Argument
+d       /var/log/flowsentinel      0750  flowsentinel   flowsentinel   -    -
+d       /run/flowsentinel          0750  flowsentinel   flowsentinel   -    -
+d       /var/lib/flowsentinel      0750  flowsentinel   flowsentinel   -    -
+d       /etc/flowsentinel          0755  root           root           -    -

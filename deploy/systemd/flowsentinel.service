@@ -1,0 +1,143 @@
+# FlowSentinel — hardened systemd unit.
+#
+# Threat model and the rationale behind each directive lives in
+# docs/threat_model.md. Short version of the design:
+#
+#   - Daemon runs as the unprivileged "flowsentinel" system user, not root.
+#   - Bounding set restricted to CAP_NET_RAW (libpcap) + CAP_NET_ADMIN
+#     (nftables via libmnl). Everything else is dropped at exec.
+#   - Filesystem is read-only except for /var/log/flowsentinel,
+#     /run/flowsentinel, and /var/lib/flowsentinel (state checkpoints).
+#   - Syscall filter denies @privileged, @resources, @mount, @clock,
+#     @cpu-emulation, @debug, @raw-io, @reboot, @swap, @obsolete via
+#     systemd's named syscall sets.
+#   - PrivateDevices=yes blocks raw /dev/* access; the daemon doesn't
+#     need it. libpcap goes through AF_PACKET, not /dev/*.
+#   - Restart=on-failure with backoff so a crash doesn't take the
+#     mitigation layer offline indefinitely (nftables blacklist entries
+#     have their own kernel-side timeout per DD-001; brief downtime is
+#     survivable).
+#
+# To install (RHEL 9.4 / Ubuntu 24.04 / any systemd ≥ 247):
+#   sudo install -m 0644 deploy/systemd/flowsentinel.service \
+#       /etc/systemd/system/flowsentinel.service
+#   sudo install -m 0644 deploy/systemd/flowsentinel.sysusers \
+#       /etc/sysusers.d/flowsentinel.conf
+#   sudo install -m 0644 deploy/systemd/flowsentinel.tmpfiles \
+#       /etc/tmpfiles.d/flowsentinel.conf
+#   sudo systemd-sysusers
+#   sudo systemd-tmpfiles --create
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now flowsentinel.service
+
+[Unit]
+Description=FlowSentinel network threat detection daemon
+Documentation=https://github.com/RahulPothapragada/flowsentinel
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/flowsentinel/bin/flowsentinel --config /etc/flowsentinel/flowsentinel.json
+ExecReload=/bin/kill -HUP $MAINPID
+
+# Crash recovery: restart with backoff so a kernel-side issue doesn't
+# put us into a tight crash loop. The mitigation set survives in
+# kernel memory across restarts (DD-001), so brief downtime doesn't
+# unblacklist anything.
+Restart=on-failure
+RestartSec=5s
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+# --- Identity ---
+# The flowsentinel user is created by deploy/systemd/flowsentinel.sysusers.
+# We do not use DynamicUser=yes because the daemon writes long-lived
+# state under /var/lib/flowsentinel which must survive across reboots
+# and unit restarts.
+User=flowsentinel
+Group=flowsentinel
+
+# --- Capability bounding ---
+# Two capabilities are non-negotiable:
+#   CAP_NET_RAW    — libpcap needs it to open AF_PACKET sockets.
+#   CAP_NET_ADMIN  — netlink-driven nftables operations need it.
+# Everything else is dropped at exec. Even if an attacker hijacks the
+# daemon, they can't open arbitrary files (CAP_DAC_OVERRIDE absent),
+# escape user namespaces (CAP_SYS_ADMIN absent), or load kernel modules
+# (CAP_SYS_MODULE absent).
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=yes
+
+# --- Filesystem isolation ---
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+
+# Address families: UNIX (health endpoint socket), INET/INET6 (live
+# capture interfaces), NETLINK (nftables via libnftnl), PACKET (libpcap
+# AF_PACKET socket). Block everything else (BLUETOOTH, CAN, etc.) so a
+# compromise can't pivot through obscure sockets.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+
+# Write paths: only the alert sink, the runtime socket directory, and
+# the persistent state directory. Everything else is read-only.
+ReadWritePaths=/var/log/flowsentinel /run/flowsentinel /var/lib/flowsentinel
+StateDirectory=flowsentinel
+LogsDirectory=flowsentinel
+RuntimeDirectory=flowsentinel
+RuntimeDirectoryMode=0750
+LogsDirectoryMode=0750
+StateDirectoryMode=0750
+
+# --- Resource limits ---
+# 65536 fds covers many capture worker threads + alert sink + netlink
+# socket + health endpoint accept fds. 512 tasks is generous for our
+# thread model (capture workers + threshold mgr + health + traffic
+# anomaly + alert thread). TasksMax stops a runaway fork bomb if the
+# daemon ever decided to misbehave.
+LimitNOFILE=65536
+LimitNPROC=512
+TasksMax=512
+LimitCORE=0
+
+# --- Syscall filtering ---
+# Start from systemd's well-vetted @system-service base set, then
+# explicitly deny anything privileged or unrelated to a network daemon.
+# Errors come back as EPERM rather than SIGSYS so the daemon can log
+# them as backend failures instead of crashing on an unexpected
+# library call.
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @clock @cpu-emulation @debug @raw-io @reboot @swap @obsolete @module
+SystemCallErrorNumber=EPERM
+
+# Disallow forking. The daemon is multi-threaded but never forks; if
+# something tries to, treat it as compromise.
+# (Commented out by default — operators must enable explicitly once they've
+# verified no fork-needing path remains, e.g. the shell nft backend uses
+# popen which forks. Uncomment only when backend=netlink is in use.)
+# SystemCallFilter=~@process
+
+# --- Optional: AppArmor / SELinux profile attachment ---
+# Sites with SELinux enforcing can drop their own .te policy; otherwise
+# the above sandbox is sufficient.
+
+[Install]
+WantedBy=multi-user.target

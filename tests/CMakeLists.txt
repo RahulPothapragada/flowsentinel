@@ -195,3 +195,10 @@ add_test(
             $<TARGET_FILE:flowsentinel>
             $<TARGET_FILE:make_test_pcap>
 )
+
+# Static validation of the hardened systemd unit + threat-model
+# alignment. Skips when systemd-analyze is unavailable.
+add_test(
+    NAME SystemSystemdUnit
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/systemd_unit.sh
+)

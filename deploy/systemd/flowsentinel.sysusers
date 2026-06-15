@@ -1,0 +1,9 @@
+# systemd-sysusers configuration for the FlowSentinel daemon's user.
+#
+# Creates the `flowsentinel` system user and group with no home
+# directory and a nologin shell. Picked up by `systemd-sysusers` on
+# first run or by `systemctl daemon-reload`.
+#
+# Type Name          ID  GECOS                       Home                 Shell
+u    flowsentinel   -   "FlowSentinel daemon user"  /var/lib/flowsentinel /usr/sbin/nologin
+g    flowsentinel   -   -                           -                    -
