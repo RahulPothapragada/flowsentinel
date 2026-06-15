@@ -12,6 +12,19 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-15 — Day 12 (Week 2, latest+3) — Prometheus exporter + Grafana stack
+- Last piece of the production-grade lift. `observability::PrometheusExporter` is a minimal HTTP/1.1 server (~200 lines) that listens on a configurable TCP port and serves `/metrics` in Prometheus text format. Snapshot-callback decoupling: exporter has zero internal coupling to detectors/controller/threshold_manager; main.cpp owns "what to walk," exporter owns "how to render."
+- Metrics exposed: per-protocol packets, per-detector alerts, per-detector tracked-source gauges, per-detector untracked-overflow counters, mitigation outcomes (dry-run/block/whitelisted/block-failed), reload counters by result, malformed/RST/bytes counters, process uptime. Full list in MetricsSnapshot struct.
+- Defaults: bind_address=127.0.0.1 (defensive — a fat-fingered enabled:true must not expose internals to the network), port=9090.
+- Config: `prometheus.{enabled, bind_address, port}` top-level section.
+- 8 new unit tests (135 total) — render format, metric names, embedded values, end-to-end TCP scrape, 404 for unknown paths, 405 for POST, invalid bind throws, idempotent stop.
+- End-to-end smoke verified: spun up the daemon offline with prometheus enabled, curl'd /metrics, got real values back.
+- **Grafana dashboard** shipped as `deploy/observability/grafana_dashboard.json` — seven panels covering packet rate by protocol, alerts/5m by detector, tracked-sources gauge with the DD-016 100-source cap colour-banded, untracked-overflow rate (operator's signal to raise the cap), mitigation outcomes/5m, malformed-packets stat, reload history.
+- docker-compose `--profile observability` brings up Prometheus + Grafana wired to the exporter. Run `docker compose --profile observability up -d`, hit http://localhost:3000, FlowSentinel dashboard is auto-provisioned.
+- DD-028 records: why hand-rolled HTTP not prometheus-cpp, snapshot callback decoupling rationale, why 127.0.0.1 default, why Connection: close, what we expose vs deliberately don't (no per-source IPs, no whitelist contents).
+- **Status — Week 2 production-grade lift is complete.** All four lifts shipped: libmnl netlink, multi-worker capture with PACKET_FANOUT + NUMA, security hardening via systemd unit + threat model, Prometheus + Grafana observability.
+- **Next (Week 3)**: eBPF/XDP fast path. The biggest architectural lift. Drops malicious packets at the NIC driver before they reach the kernel network stack.
+
 ## 2026-06-15 — Day 12 (Week 2, latest+2) — security hardening via systemd unit + threat model
 - Third piece of the production-grade lift. The daemon's security policy now lives in `deploy/systemd/flowsentinel.service` with defence-in-depth: non-root user, capability bounding (only CAP_NET_RAW + CAP_NET_ADMIN), filesystem isolation, syscall filtering, address-family restrictions, memory-deny-write-execute, no-new-privileges, locked personality, tasks/files/proc limits.
 - Companion files: `deploy/systemd/flowsentinel.sysusers` creates the system user; `deploy/systemd/flowsentinel.tmpfiles` creates the runtime/log/state directories with correct ownership and modes. `deploy/README.md` documents installation + Docker equivalents for non-systemd deployments.

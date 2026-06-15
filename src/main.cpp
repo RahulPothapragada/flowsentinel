@@ -24,6 +24,7 @@
 #include "flowsentinel/detection/udp_flood.hpp"
 #include "flowsentinel/engine/threshold_manager.hpp"
 #include "flowsentinel/health/health_endpoint.hpp"
+#include "flowsentinel/observability/prometheus_exporter.hpp"
 
 namespace {
 
@@ -434,6 +435,73 @@ int main(int argc, char* argv[]) {
     threshold_manager.start();
     g_threshold_manager.store(&threshold_manager, std::memory_order_relaxed);
 
+    // Prometheus exporter — pull-model HTTP /metrics endpoint. Source
+    // callback synthesises a MetricsSnapshot by walking the per-worker
+    // detector pointers, the controller, and the threshold_manager. No
+    // per-component pointers in the exporter; just one callback.
+    std::unique_ptr<flowsentinel::observability::PrometheusExporter> exporter;
+    if (cfg.prometheus.enabled) {
+        auto source = [&]() -> flowsentinel::observability::MetricsSnapshot {
+            flowsentinel::observability::MetricsSnapshot s{};
+            for (const auto& ws : worker_states) {
+                if (ws.handler != nullptr) {
+                    s.packets_total += ws.handler->packet_count();
+                    s.bytes_total += ws.handler->total_bytes();
+                    s.malformed_total += ws.handler->malformed_count();
+                    s.icmp_packets += ws.handler->icmp_count();
+                    s.tcp_packets += ws.handler->tcp_count();
+                    s.udp_packets += ws.handler->udp_count();
+                    s.sctp_packets += ws.handler->sctp_count();
+                    s.unknown_packets += ws.handler->unknown_count();
+                }
+                if (ws.icmp != nullptr) {
+                    s.icmp_flood_alerts += ws.icmp->alert_count();
+                    s.icmp_tracked_sources += ws.icmp->tracked_sources();
+                    s.icmp_untracked_overflow += ws.icmp->untracked_count();
+                }
+                if (ws.syn != nullptr) {
+                    s.syn_flood_alerts += ws.syn->alert_count();
+                    s.syn_tracked_sources += ws.syn->tracked_sources();
+                    s.syn_untracked_overflow += ws.syn->untracked_count();
+                }
+                if (ws.udp != nullptr) {
+                    s.udp_flood_alerts += ws.udp->alert_count();
+                    s.udp_tracked_sources += ws.udp->tracked_sources();
+                    s.udp_untracked_overflow += ws.udp->untracked_count();
+                }
+                if (ws.sctp != nullptr) {
+                    s.sctp_flood_alerts += ws.sctp->alert_count();
+                    s.sctp_tracked_sources += ws.sctp->tracked_sources();
+                    s.sctp_untracked_overflow += ws.sctp->untracked_count();
+                }
+            }
+            if (traffic_anomaly) {
+                s.traffic_anomaly_alerts = traffic_anomaly->alert_count();
+                s.tcp_rsts_seen = traffic_anomaly->tcp_rst_count();
+            }
+            if (controller) {
+                s.mitigation_dry_run = controller->dry_run_count();
+                s.mitigation_enforced = controller->enforced_count();
+                s.mitigation_whitelisted = controller->whitelisted_count();
+                s.mitigation_failed = controller->failed_count();
+            }
+            s.reload_count = threshold_manager.reload_count();
+            s.reload_failures = threshold_manager.reload_failure_count();
+            return s;
+        };
+        exporter.reset(new flowsentinel::observability::PrometheusExporter(
+            cfg.prometheus.bind_address, cfg.prometheus.port, source));
+        try {
+            exporter->start();
+            flowsentinel::log::info("prometheus exporter listening at http://{}:{}/metrics",
+                                    cfg.prometheus.bind_address, cfg.prometheus.port);
+        } catch (const flowsentinel::observability::PrometheusError& e) {
+            flowsentinel::log::error("prometheus exporter failed to start: {}", e.what());
+            // Non-fatal — daemon keeps running without the exporter.
+            exporter.reset();
+        }
+    }
+
     g_pool.store(pool.get(), std::memory_order_relaxed);
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
@@ -450,6 +518,9 @@ int main(int argc, char* argv[]) {
 
     g_pool.store(nullptr, std::memory_order_relaxed);
     g_threshold_manager.store(nullptr, std::memory_order_relaxed);
+    if (exporter) {
+        exporter->stop();
+    }
     threshold_manager.stop();
     if (health) {
         health->stop();

@@ -128,6 +128,14 @@ target_link_libraries(test_threshold_manager
 )
 gtest_discover_tests(test_threshold_manager)
 
+add_executable(test_prometheus_exporter test_prometheus_exporter.cpp)
+target_link_libraries(test_prometheus_exporter
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_prometheus_exporter)
+
 # --- System / acceptance test ---
 # Builds a helper that synthesises a pcap, then a shell script runs the
 # real flowsentinel binary against it and asserts on log output. This is

@@ -172,6 +172,22 @@ HealthConfig parse_health(const json& j) {
     return h;
 }
 
+PrometheusConfig parse_prometheus(const json& j) {
+    require_object(j, "prometheus");
+    reject_unknown_keys(j, {"enabled", "bind_address", "port"}, "prometheus");
+    PrometheusConfig p;
+    p.enabled = j.value("enabled", p.enabled);
+    p.bind_address = j.value("bind_address", p.bind_address);
+    p.port = j.value("port", p.port);
+    if (p.enabled && (p.port < 1 || p.port > 65535)) {
+        throw ConfigError("'prometheus.port' must be in [1, 65535] when enabled");
+    }
+    if (p.enabled && p.bind_address.empty()) {
+        throw ConfigError("'prometheus.bind_address' must be non-empty when enabled");
+    }
+    return p;
+}
+
 }  // namespace
 
 Config load_config(const std::string& path) {
@@ -189,7 +205,8 @@ Config load_config(const std::string& path) {
 
     require_object(root, "<root>");
     reject_unknown_keys(
-        root, {"capture", "logging", "detection", "mitigation", "alerting", "health"}, "<root>");
+        root, {"capture", "logging", "detection", "mitigation", "alerting", "health", "prometheus"},
+        "<root>");
 
     Config cfg;
     try {
@@ -200,6 +217,9 @@ Config load_config(const std::string& path) {
         cfg.alerting = parse_alerting(root.at("alerting"));
         if (root.contains("health")) {
             cfg.health = parse_health(root.at("health"));
+        }
+        if (root.contains("prometheus")) {
+            cfg.prometheus = parse_prometheus(root.at("prometheus"));
         }
     } catch (const json::out_of_range& e) {
         throw ConfigError(std::string("missing required key: ") + e.what());

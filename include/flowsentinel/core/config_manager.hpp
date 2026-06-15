@@ -82,6 +82,15 @@ struct HealthConfig {
     std::string socket_path = "/tmp/flowsentinel.sock";
 };
 
+struct PrometheusConfig {
+    bool enabled = false;
+    // Default to localhost so an accidentally-enabled exporter doesn't
+    // expose internal counters to the network. Operators bind to 0.0.0.0
+    // (or the management interface address) explicitly.
+    std::string bind_address = "127.0.0.1";
+    int port = 9090;
+};
+
 struct Config {
     CaptureConfig capture;
     LoggingConfig logging;
@@ -89,6 +98,7 @@ struct Config {
     MitigationConfig mitigation;
     AlertingConfig alerting;
     HealthConfig health;
+    PrometheusConfig prometheus;
 };
 
 class ConfigError : public std::runtime_error {

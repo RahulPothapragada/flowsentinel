@@ -1,0 +1,15 @@
+# Provisions dashboards into Grafana on startup. Points at the JSON file
+# baked into the same directory.
+
+apiVersion: 1
+
+providers:
+  - name: flowsentinel
+    orgId: 1
+    folder: ''
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards

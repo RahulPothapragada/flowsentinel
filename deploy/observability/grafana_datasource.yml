@@ -1,0 +1,12 @@
+# Provisions the Prometheus datasource at Grafana startup so the
+# dashboard renders without manual datasource setup.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true

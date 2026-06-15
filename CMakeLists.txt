@@ -58,6 +58,7 @@ add_library(flowsentinel_core STATIC
     src/action/netlink_nft_backend.cpp
     src/detection/traffic_anomaly.cpp
     src/engine/threshold_manager.cpp
+    src/observability/prometheus_exporter.cpp
 )
 target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(flowsentinel_core

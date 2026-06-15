@@ -1,0 +1,25 @@
+# Prometheus scrape config for the FlowSentinel exporter.
+#
+# Bring up via docker-compose:
+#   docker compose --profile observability up
+#
+# Scrape interval is intentionally short (5s) for the local demo so
+# Grafana panels update quickly during a flood replay. In production
+# tighten to whatever your operational baseline dictates (15s typical).
+
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  external_labels:
+    environment: dev
+
+scrape_configs:
+  - job_name: flowsentinel
+    static_configs:
+      - targets:
+          # Inside the docker-compose network, the daemon is reachable
+          # as `dev` (the service name in docker-compose.yml). When
+          # running Prometheus on the host outside docker, change to
+          # localhost:9090.
+          - dev:9090
+    metrics_path: /metrics

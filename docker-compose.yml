@@ -16,7 +16,51 @@ services:
     tty: true
     stdin_open: true
     command: ["sleep", "infinity"]
+    networks:
+      - flowsentinel-net
+
+  # Observability profile — start with `docker compose --profile observability up`.
+  # Both services live on the same network as `dev` so Prometheus can scrape
+  # whatever the daemon binds inside the dev container (default 9090).
+
+  prometheus:
+    profiles: ["observability"]
+    image: prom/prometheus:latest
+    container_name: flowsentinel-prometheus
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    networks:
+      - flowsentinel-net
+
+  grafana:
+    profiles: ["observability"]
+    image: grafana/grafana-oss:latest
+    container_name: flowsentinel-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Editor
+    volumes:
+      - ./deploy/observability/grafana_datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./deploy/observability/grafana_dashboards.yml:/etc/grafana/provisioning/dashboards/flowsentinel.yml:ro
+      - ./deploy/observability/grafana_dashboard.json:/etc/grafana/provisioning/dashboards/flowsentinel_dashboard.json:ro
+    depends_on:
+      - prometheus
+    networks:
+      - flowsentinel-net
 
 volumes:
   ccache:
   build-cache:
+
+networks:
+  flowsentinel-net:
+    driver: bridge
