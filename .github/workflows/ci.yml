@@ -25,10 +25,15 @@ jobs:
             nftables \
             libnftnl-dev \
             libmnl-dev \
+            libbpf-dev \
+            linux-tools-common \
+            linux-tools-generic \
+            linux-libc-dev \
             nlohmann-json3-dev \
             libspdlog-dev \
             libgtest-dev \
             libgmock-dev \
+            clang \
             clang-format \
             clang-tidy
 

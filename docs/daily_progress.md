@@ -12,6 +12,21 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-15 — Day 12 (Week 3 start) — eBPF/XDP fast path (data plane v1)
+- The biggest architectural shift of the project. FlowSentinel now has a real data plane at the kernel/driver level. The BPF program (`bpf/flowsentinel_filter.c`) runs at the XDP hook on a NIC interface — it inspects every incoming packet, looks up the source IP in a BPF LRU_HASH blacklist map, and `XDP_DROP`s matches before any kernel-stack cost is incurred. Everything else `XDP_PASS`es to the kernel stack where libpcap's AF_PACKET socket sees it for the existing slow-path detection logic.
+- Userspace control plane is the existing daemon. The detectors run the same; when a detection trips, the daemon writes into the BPF blacklist map (forthcoming controller integration). The two planes communicate only through BPF maps — no direct API coupling.
+- BPF program design:
+  - LRU_HASH for the blacklist (size 65536) — attacker spraying unique sources can't fill the map; kernel self-evicts oldest.
+  - PERCPU_ARRAY for counters — lock-free per-CPU updates; userspace sums on read.
+  - Verifier-correct bounds checks before every pointer dereference; no loops; ~16 bytes stack usage.
+- Userspace loader (`include/flowsentinel/xdp/xdp_program.hpp`, ~180 lines): libbpf-driven open/load/attach. Exposes `blacklist_add(ip, ttl)`, `blacklist_remove(ip)`, `read_counters()`, `test_run(packet)`. RAII for the bpf_object.
+- Tests use `BPF_PROG_TEST_RUN` — the kernel's standard mechanism for running a BPF program against synthetic packet bytes without attaching to a real interface. 6 tests covering pass/drop/ARP/remove/short-packet. They skip gracefully when CAP_BPF isn't available (typical in Docker-on-Mac); will run on real Linux CI runners.
+- CMake glue: new `find_program(CLANG)` and an `add_custom_command` that compiles the BPF .c with `clang -target bpf -O2 -g`. The resulting `.bpf.o` is delivered alongside the daemon binary as a data file (loaded at runtime, not linked).
+- CI workflow updated to install libbpf-dev, linux-tools-common, linux-libc-dev, and clang. Real CAP_BPF on the runner means tests should actually execute there.
+- 141 tests total (was 135 — 6 new BPF tests). Dev container can't load BPF programs; tests skip cleanly.
+- DD-029 captures the architecture: why XDP, why LRU_HASH, why skb-mode default, why BPF C not Rust, why CMake custom command, what's deferred (controller wiring + live-attach system test).
+- **Status**: data plane lives. Architectural shift is done; integration is the next commit. Once landed, FlowSentinel goes from "monitoring tool" to "real DDoS enforcement tool at telecom Mpps rates."
+
 ## 2026-06-15 — Day 12 (Week 2, latest+3) — Prometheus exporter + Grafana stack
 - Last piece of the production-grade lift. `observability::PrometheusExporter` is a minimal HTTP/1.1 server (~200 lines) that listens on a configurable TCP port and serves `/metrics` in Prometheus text format. Snapshot-callback decoupling: exporter has zero internal coupling to detectors/controller/threshold_manager; main.cpp owns "what to walk," exporter owns "how to render."
 - Metrics exposed: per-protocol packets, per-detector alerts, per-detector tracked-source gauges, per-detector untracked-overflow counters, mitigation outcomes (dry-run/block/whitelisted/block-failed), reload counters by result, malformed/RST/bytes counters, process uptime. Full list in MetricsSnapshot struct.

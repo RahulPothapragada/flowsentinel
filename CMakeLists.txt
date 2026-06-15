@@ -43,6 +43,42 @@ find_package(Threads REQUIRED)
 pkg_check_modules(PCAP REQUIRED IMPORTED_TARGET libpcap)
 pkg_check_modules(MNL REQUIRED IMPORTED_TARGET libmnl)
 pkg_check_modules(NFTNL REQUIRED IMPORTED_TARGET libnftnl)
+pkg_check_modules(BPF REQUIRED IMPORTED_TARGET libbpf)
+
+# --- BPF object build rule ---------------------------------------------------
+# We compile bpf/flowsentinel_filter.c to a BPF ELF object with clang's BPF
+# target. Pure custom command — CMake's normal C/C++ pipeline isn't involved
+# because the BPF object is loaded at runtime, not linked into the daemon.
+find_program(CLANG_BIN clang REQUIRED)
+set(BPF_SRC ${CMAKE_SOURCE_DIR}/bpf/flowsentinel_filter.c)
+set(BPF_OUT ${CMAKE_BINARY_DIR}/flowsentinel_filter.bpf.o)
+
+# libbpf headers ship the helper macros; the arch-triple include path
+# (e.g. /usr/include/aarch64-linux-gnu) supplies the asm/* headers
+# referenced by linux/types.h.
+execute_process(
+    COMMAND uname -m
+    OUTPUT_VARIABLE HOST_ARCH
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+if(HOST_ARCH STREQUAL "x86_64")
+    set(BPF_ARCH_INCLUDE /usr/include/x86_64-linux-gnu)
+elseif(HOST_ARCH STREQUAL "aarch64" OR HOST_ARCH STREQUAL "arm64")
+    set(BPF_ARCH_INCLUDE /usr/include/aarch64-linux-gnu)
+else()
+    set(BPF_ARCH_INCLUDE /usr/include/${HOST_ARCH}-linux-gnu)
+endif()
+
+add_custom_command(
+    OUTPUT ${BPF_OUT}
+    COMMAND ${CLANG_BIN} -target bpf -O2 -g -Wall -Wextra
+            -I${BPF_ARCH_INCLUDE}
+            -c ${BPF_SRC} -o ${BPF_OUT}
+    DEPENDS ${BPF_SRC}
+    COMMENT "Building BPF object ${BPF_OUT}"
+    VERBATIM
+)
+add_custom_target(flowsentinel_bpf ALL DEPENDS ${BPF_OUT})
 
 add_library(flowsentinel_core STATIC
     src/core/config_manager.cpp
@@ -59,6 +95,7 @@ add_library(flowsentinel_core STATIC
     src/detection/traffic_anomaly.cpp
     src/engine/threshold_manager.cpp
     src/observability/prometheus_exporter.cpp
+    src/xdp/xdp_program.cpp
 )
 target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(flowsentinel_core
@@ -68,8 +105,10 @@ target_link_libraries(flowsentinel_core
         PkgConfig::PCAP
         PkgConfig::MNL
         PkgConfig::NFTNL
+        PkgConfig::BPF
         Threads::Threads
 )
+add_dependencies(flowsentinel_core flowsentinel_bpf)
 
 add_executable(flowsentinel src/main.cpp)
 target_link_libraries(flowsentinel

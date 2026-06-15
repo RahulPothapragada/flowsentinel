@@ -18,6 +18,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         nftables \
         libnftnl-dev \
         libmnl-dev \
+        libbpf-dev \
+        bpftool \
+        linux-libc-dev \
         nlohmann-json3-dev \
         libspdlog-dev \
         libgtest-dev \
