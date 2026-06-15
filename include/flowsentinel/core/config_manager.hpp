@@ -13,6 +13,15 @@ struct CaptureConfig {
     bool promiscuous = false;
     std::string bpf_filter;
     int read_timeout_ms = 100;
+    // Number of capture workers (kernel-side PACKET_FANOUT distributes
+    // packets among them). Default 1 preserves the prior single-thread
+    // behaviour. Live mode only — offline pcap always uses 1 worker
+    // because pcap files are sequential.
+    int worker_threads = 1;
+    // Optional CPU affinity per worker. Empty -> let the kernel schedule.
+    // If non-empty and shorter than worker_threads, late workers fall
+    // back to no affinity. See DD-026.
+    std::vector<int> cpu_affinity;
 };
 
 struct LoggingConfig {

@@ -10,6 +10,7 @@
 
 #include "flowsentinel/action/alert_manager.hpp"
 #include "flowsentinel/action/nftables_controller.hpp"
+#include "flowsentinel/capture/capture_pool.hpp"
 #include "flowsentinel/capture/packet_capture.hpp"
 #include "flowsentinel/core/config_manager.hpp"
 #include "flowsentinel/core/log.hpp"
@@ -29,13 +30,13 @@ namespace {
 // Set when the capture loop is live so the signal handler can break it.
 // Plain pointer (not atomic shared_ptr) — we set it after construction
 // and clear it before destruction.
-std::atomic<flowsentinel::capture::PacketCapture*> g_capture{nullptr};
+std::atomic<flowsentinel::capture::CapturePool*> g_pool{nullptr};
 std::atomic<flowsentinel::engine::ThresholdManager*> g_threshold_manager{nullptr};
 
 extern "C" void handle_signal(int /*sig*/) {
-    auto* capture = g_capture.load(std::memory_order_relaxed);
-    if (capture != nullptr) {
-        capture->stop();
+    auto* pool = g_pool.load(std::memory_order_relaxed);
+    if (pool != nullptr) {
+        pool->stop();
     }
 }
 
@@ -280,45 +281,44 @@ int main(int argc, char* argv[]) {
         flowsentinel::log::info("mode=offline pcap_file={}", pcap_file);
     }
 
-    // Build per-protocol flood detectors if enabled in config.
-    std::unique_ptr<flowsentinel::detection::IcmpFloodDetector> icmp_detector;
+    // Worker count: live mode obeys cfg.capture.worker_threads (each
+    // worker gets its own pcap handle + AF_PACKET PACKET_FANOUT slot).
+    // Offline mode forces 1 worker because pcap files are sequential.
+    const std::size_t worker_count =
+        pcap_file.empty() ? static_cast<std::size_t>(cfg.capture.worker_threads) : 1u;
+
+    // Per-worker detector instances. Each worker has its own copy so the
+    // hot path is lock-free; aggregation for telemetry comes from
+    // walking the vector for totals.
+    struct WorkerState {
+        std::unique_ptr<flowsentinel::detection::IcmpFloodDetector> icmp;
+        std::unique_ptr<flowsentinel::detection::SynFloodDetector> syn;
+        std::unique_ptr<flowsentinel::detection::UdpFloodDetector> udp;
+        std::unique_ptr<flowsentinel::detection::SctpFloodDetector> sctp;
+        DetectingHandler* handler = nullptr;
+    };
+    std::vector<WorkerState> worker_states(worker_count);
+
+    // Log detector config once.
     if (cfg.detection.icmp_flood.enabled) {
-        icmp_detector.reset(new flowsentinel::detection::IcmpFloodDetector(
-            static_cast<std::uint32_t>(cfg.detection.icmp_flood.threshold_pps),
-            std::chrono::seconds(cfg.detection.icmp_flood.window_seconds)));
-        flowsentinel::log::info("icmp_flood detector: threshold={} pps window={} s",
+        flowsentinel::log::info("icmp_flood detector: threshold={} pps window={} s (x{} workers)",
                                 cfg.detection.icmp_flood.threshold_pps,
-                                cfg.detection.icmp_flood.window_seconds);
+                                cfg.detection.icmp_flood.window_seconds, worker_count);
     }
-
-    std::unique_ptr<flowsentinel::detection::SynFloodDetector> syn_detector;
     if (cfg.detection.syn_flood.enabled) {
-        syn_detector.reset(new flowsentinel::detection::SynFloodDetector(
-            static_cast<std::uint32_t>(cfg.detection.syn_flood.threshold_pps),
-            std::chrono::seconds(cfg.detection.syn_flood.window_seconds)));
-        flowsentinel::log::info("syn_flood detector: threshold={} pps window={} s",
+        flowsentinel::log::info("syn_flood detector: threshold={} pps window={} s (x{} workers)",
                                 cfg.detection.syn_flood.threshold_pps,
-                                cfg.detection.syn_flood.window_seconds);
+                                cfg.detection.syn_flood.window_seconds, worker_count);
     }
-
-    std::unique_ptr<flowsentinel::detection::UdpFloodDetector> udp_detector;
     if (cfg.detection.udp_flood.enabled) {
-        udp_detector.reset(new flowsentinel::detection::UdpFloodDetector(
-            static_cast<std::uint32_t>(cfg.detection.udp_flood.threshold_pps),
-            std::chrono::seconds(cfg.detection.udp_flood.window_seconds)));
-        flowsentinel::log::info("udp_flood detector: threshold={} pps window={} s",
+        flowsentinel::log::info("udp_flood detector: threshold={} pps window={} s (x{} workers)",
                                 cfg.detection.udp_flood.threshold_pps,
-                                cfg.detection.udp_flood.window_seconds);
+                                cfg.detection.udp_flood.window_seconds, worker_count);
     }
-
-    std::unique_ptr<flowsentinel::detection::SctpFloodDetector> sctp_detector;
     if (cfg.detection.sctp_flood.enabled) {
-        sctp_detector.reset(new flowsentinel::detection::SctpFloodDetector(
-            static_cast<std::uint32_t>(cfg.detection.sctp_flood.threshold_pps),
-            std::chrono::seconds(cfg.detection.sctp_flood.window_seconds)));
-        flowsentinel::log::info("sctp_flood detector: threshold={} pps window={} s",
+        flowsentinel::log::info("sctp_flood detector: threshold={} pps window={} s (x{} workers)",
                                 cfg.detection.sctp_flood.threshold_pps,
-                                cfg.detection.sctp_flood.window_seconds);
+                                cfg.detection.sctp_flood.window_seconds, worker_count);
     }
 
     std::unique_ptr<flowsentinel::action::AlertManager> alert_manager;
@@ -367,15 +367,48 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    DetectingHandler handler(icmp_detector.get(), syn_detector.get(), udp_detector.get(),
-                             sctp_detector.get(), traffic_anomaly.get(), *alert_manager,
-                             *controller, stats);
-    std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
+    // HandlerFactory: called once per worker. Constructs that worker's
+    // detector instances inside its WorkerState slot, then a
+    // DetectingHandler holding non-owning pointers to them. The handler
+    // is owned by CapturePool; we keep a non-owning handler_ pointer in
+    // WorkerState for telemetry walks.
+    auto handler_factory =
+        [&](std::size_t i) -> std::unique_ptr<flowsentinel::capture::PacketHandler> {
+        auto& ws = worker_states[i];
+        if (cfg.detection.icmp_flood.enabled) {
+            ws.icmp.reset(new flowsentinel::detection::IcmpFloodDetector(
+                static_cast<std::uint32_t>(cfg.detection.icmp_flood.threshold_pps),
+                std::chrono::seconds(cfg.detection.icmp_flood.window_seconds)));
+        }
+        if (cfg.detection.syn_flood.enabled) {
+            ws.syn.reset(new flowsentinel::detection::SynFloodDetector(
+                static_cast<std::uint32_t>(cfg.detection.syn_flood.threshold_pps),
+                std::chrono::seconds(cfg.detection.syn_flood.window_seconds)));
+        }
+        if (cfg.detection.udp_flood.enabled) {
+            ws.udp.reset(new flowsentinel::detection::UdpFloodDetector(
+                static_cast<std::uint32_t>(cfg.detection.udp_flood.threshold_pps),
+                std::chrono::seconds(cfg.detection.udp_flood.window_seconds)));
+        }
+        if (cfg.detection.sctp_flood.enabled) {
+            ws.sctp.reset(new flowsentinel::detection::SctpFloodDetector(
+                static_cast<std::uint32_t>(cfg.detection.sctp_flood.threshold_pps),
+                std::chrono::seconds(cfg.detection.sctp_flood.window_seconds)));
+        }
+        std::unique_ptr<DetectingHandler> handler(
+            new DetectingHandler(ws.icmp.get(), ws.syn.get(), ws.udp.get(), ws.sctp.get(),
+                                 traffic_anomaly.get(), *alert_manager, *controller, stats));
+        ws.handler = handler.get();
+        return std::unique_ptr<flowsentinel::capture::PacketHandler>(handler.release());
+    };
+
+    std::unique_ptr<flowsentinel::capture::CapturePool> pool;
     try {
         if (pcap_file.empty()) {
-            capture = flowsentinel::capture::PacketCapture::open_live(cfg.capture, handler);
+            pool = flowsentinel::capture::CapturePool::open_live(cfg.capture, handler_factory);
         } else {
-            capture = flowsentinel::capture::PacketCapture::open_offline(pcap_file, handler);
+            pool = flowsentinel::capture::CapturePool::open_offline(pcap_file, cfg.capture,
+                                                                    handler_factory);
         }
     } catch (const flowsentinel::capture::CaptureError& e) {
         flowsentinel::log::error("capture open failed: {}", e.what());
@@ -390,30 +423,32 @@ int main(int argc, char* argv[]) {
     }
 
     flowsentinel::engine::ThresholdManager threshold_manager(config_path);
-    threshold_manager.register_icmp_detector(icmp_detector.get());
-    threshold_manager.register_syn_detector(syn_detector.get());
-    threshold_manager.register_udp_detector(udp_detector.get());
-    threshold_manager.register_sctp_detector(sctp_detector.get());
+    for (auto& ws : worker_states) {
+        threshold_manager.register_icmp_detector(ws.icmp.get());
+        threshold_manager.register_syn_detector(ws.syn.get());
+        threshold_manager.register_udp_detector(ws.udp.get());
+        threshold_manager.register_sctp_detector(ws.sctp.get());
+    }
     threshold_manager.register_traffic_anomaly(traffic_anomaly.get());
     threshold_manager.register_controller(controller.get());
     threshold_manager.start();
     g_threshold_manager.store(&threshold_manager, std::memory_order_relaxed);
 
-    g_capture.store(capture.get(), std::memory_order_relaxed);
+    g_pool.store(pool.get(), std::memory_order_relaxed);
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
     std::signal(SIGHUP, handle_sighup);
 
-    flowsentinel::log::info("entering capture loop");
+    flowsentinel::log::info("entering capture loop ({} worker thread(s))", worker_count);
     int exit_code = 0;
     try {
-        capture->run();
+        pool->run();
     } catch (const flowsentinel::capture::CaptureError& e) {
         flowsentinel::log::error("capture loop failed: {}", e.what());
         exit_code = 1;
     }
 
-    g_capture.store(nullptr, std::memory_order_relaxed);
+    g_pool.store(nullptr, std::memory_order_relaxed);
     g_threshold_manager.store(nullptr, std::memory_order_relaxed);
     threshold_manager.stop();
     if (health) {
@@ -425,13 +460,29 @@ int main(int argc, char* argv[]) {
     if (alert_manager) {
         alert_manager->shutdown();
     }
+    // Aggregate per-worker counters into one summary line.
+    std::uint64_t agg_packets = 0, agg_bytes = 0, agg_icmp = 0, agg_tcp = 0, agg_udp = 0;
+    std::uint64_t agg_sctp = 0, agg_unknown = 0, agg_malformed = 0, agg_alerts = 0;
+    for (const auto& ws : worker_states) {
+        if (ws.handler == nullptr) {
+            continue;
+        }
+        agg_packets += ws.handler->packet_count();
+        agg_bytes += ws.handler->total_bytes();
+        agg_icmp += ws.handler->icmp_count();
+        agg_tcp += ws.handler->tcp_count();
+        agg_udp += ws.handler->udp_count();
+        agg_sctp += ws.handler->sctp_count();
+        agg_unknown += ws.handler->unknown_count();
+        agg_malformed += ws.handler->malformed_count();
+        agg_alerts += ws.handler->total_alerts();
+    }
     flowsentinel::log::info(
         "captured {} packets ({} bytes) icmp={} tcp={} udp={} sctp={} unknown={} malformed={} "
         "alerts={} mitigation[dry_run={} enforced={} whitelisted={} failed={}]",
-        handler.packet_count(), handler.total_bytes(), handler.icmp_count(), handler.tcp_count(),
-        handler.udp_count(), handler.sctp_count(), handler.unknown_count(),
-        handler.malformed_count(), handler.total_alerts(), controller->dry_run_count(),
-        controller->enforced_count(), controller->whitelisted_count(), controller->failed_count());
+        agg_packets, agg_bytes, agg_icmp, agg_tcp, agg_udp, agg_sctp, agg_unknown, agg_malformed,
+        agg_alerts, controller->dry_run_count(), controller->enforced_count(),
+        controller->whitelisted_count(), controller->failed_count());
     flowsentinel::log::info("flowsentinel shutting down");
     flowsentinel::core::shutdown_logger();
     return exit_code;

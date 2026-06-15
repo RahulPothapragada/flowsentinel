@@ -166,6 +166,26 @@ class ThresholdManagerTest : public ::testing::Test {
 
 }  // namespace
 
+TEST_F(ThresholdManagerTest, MultipleIcmpDetectorsAllGetReconfigured) {
+    // Multi-worker capture (DD-026) registers one detector per worker.
+    // Reload must apply the new threshold to every registered instance.
+    auto worker2 =
+        std::unique_ptr<IcmpFloodDetector>(new IcmpFloodDetector(200, std::chrono::seconds(1)));
+    auto worker3 =
+        std::unique_ptr<IcmpFloodDetector>(new IcmpFloodDetector(200, std::chrono::seconds(1)));
+
+    write_config(config_path_, /*icmp=*/42, /*syn=*/500, {});
+    ThresholdManager mgr(config_path_);
+    mgr.register_icmp_detector(icmp_.get());
+    mgr.register_icmp_detector(worker2.get());
+    mgr.register_icmp_detector(worker3.get());
+
+    ASSERT_TRUE(mgr.reload_now());
+    EXPECT_EQ(icmp_->threshold_pps(), 42u);
+    EXPECT_EQ(worker2->threshold_pps(), 42u);
+    EXPECT_EQ(worker3->threshold_pps(), 42u);
+}
+
 TEST_F(ThresholdManagerTest, ReloadNowAppliesNewIcmpThreshold) {
     write_config(config_path_, /*icmp=*/77, /*syn=*/500, {"127.0.0.1"});
 

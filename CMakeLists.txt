@@ -49,6 +49,7 @@ add_library(flowsentinel_core STATIC
     src/core/logger.cpp
     src/utils/sliding_window.cpp
     src/capture/packet_capture.cpp
+    src/capture/capture_pool.cpp
     src/decoder/protocol_decoder.cpp
     src/health/health_endpoint.cpp
     src/action/alert_manager.cpp

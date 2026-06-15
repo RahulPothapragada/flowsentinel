@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "flowsentinel/action/nftables_controller.hpp"
 #include "flowsentinel/core/config_manager.hpp"
@@ -64,17 +65,30 @@ class ThresholdManager {
     // Component registration — all done at startup, before start(). The
     // pointers are non-owning; callers must keep the components alive
     // for at least as long as the manager.
-    void register_icmp_detector(detection::IcmpFloodDetector* d) noexcept {
-        icmp_ = d;
+    //
+    // Detectors are registered as a vector because multi-worker capture
+    // (DD-026) creates one detector instance per worker thread. A
+    // reload must update ALL of them. Single-worker deployments append
+    // exactly one pointer per detector type.
+    void register_icmp_detector(detection::IcmpFloodDetector* d) {
+        if (d != nullptr) {
+            icmp_.push_back(d);
+        }
     }
-    void register_syn_detector(detection::SynFloodDetector* d) noexcept {
-        syn_ = d;
+    void register_syn_detector(detection::SynFloodDetector* d) {
+        if (d != nullptr) {
+            syn_.push_back(d);
+        }
     }
-    void register_udp_detector(detection::UdpFloodDetector* d) noexcept {
-        udp_ = d;
+    void register_udp_detector(detection::UdpFloodDetector* d) {
+        if (d != nullptr) {
+            udp_.push_back(d);
+        }
     }
-    void register_sctp_detector(detection::SctpFloodDetector* d) noexcept {
-        sctp_ = d;
+    void register_sctp_detector(detection::SctpFloodDetector* d) {
+        if (d != nullptr) {
+            sctp_.push_back(d);
+        }
     }
     void register_traffic_anomaly(detection::TrafficAnomalyDetector* d) noexcept {
         traffic_ = d;
@@ -115,10 +129,10 @@ class ThresholdManager {
 
     std::string config_path_;
 
-    detection::IcmpFloodDetector* icmp_ = nullptr;
-    detection::SynFloodDetector* syn_ = nullptr;
-    detection::UdpFloodDetector* udp_ = nullptr;
-    detection::SctpFloodDetector* sctp_ = nullptr;
+    std::vector<detection::IcmpFloodDetector*> icmp_;
+    std::vector<detection::SynFloodDetector*> syn_;
+    std::vector<detection::UdpFloodDetector*> udp_;
+    std::vector<detection::SctpFloodDetector*> sctp_;
     detection::TrafficAnomalyDetector* traffic_ = nullptr;
     action::NftablesController* controller_ = nullptr;
 

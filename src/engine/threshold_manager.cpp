@@ -70,17 +70,29 @@ bool ThresholdManager::reload_now() {
 }
 
 void ThresholdManager::apply(const core::Config& cfg) {
-    if (icmp_ != nullptr && cfg.detection.icmp_flood.enabled) {
-        icmp_->reconfigure(static_cast<std::uint32_t>(cfg.detection.icmp_flood.threshold_pps));
+    if (cfg.detection.icmp_flood.enabled) {
+        const auto v = static_cast<std::uint32_t>(cfg.detection.icmp_flood.threshold_pps);
+        for (auto* d : icmp_) {
+            d->reconfigure(v);
+        }
     }
-    if (syn_ != nullptr && cfg.detection.syn_flood.enabled) {
-        syn_->reconfigure(static_cast<std::uint32_t>(cfg.detection.syn_flood.threshold_pps));
+    if (cfg.detection.syn_flood.enabled) {
+        const auto v = static_cast<std::uint32_t>(cfg.detection.syn_flood.threshold_pps);
+        for (auto* d : syn_) {
+            d->reconfigure(v);
+        }
     }
-    if (udp_ != nullptr && cfg.detection.udp_flood.enabled) {
-        udp_->reconfigure(static_cast<std::uint32_t>(cfg.detection.udp_flood.threshold_pps));
+    if (cfg.detection.udp_flood.enabled) {
+        const auto v = static_cast<std::uint32_t>(cfg.detection.udp_flood.threshold_pps);
+        for (auto* d : udp_) {
+            d->reconfigure(v);
+        }
     }
-    if (sctp_ != nullptr && cfg.detection.sctp_flood.enabled) {
-        sctp_->reconfigure(static_cast<std::uint32_t>(cfg.detection.sctp_flood.threshold_pps));
+    if (cfg.detection.sctp_flood.enabled) {
+        const auto v = static_cast<std::uint32_t>(cfg.detection.sctp_flood.threshold_pps);
+        for (auto* d : sctp_) {
+            d->reconfigure(v);
+        }
     }
     if (traffic_ != nullptr) {
         traffic_->reconfigure(cfg.detection.traffic_anomaly);

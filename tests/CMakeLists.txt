@@ -186,3 +186,12 @@ add_test(
             $<TARGET_FILE:flowsentinel>
             $<TARGET_FILE:make_test_pcap>
 )
+
+# Offline mode with worker_threads>1 — guards against regressions in the
+# offline-mode clamping that CapturePool::open_offline does.
+add_test(
+    NAME SystemMultiWorker
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/multi_worker.sh
+            $<TARGET_FILE:flowsentinel>
+            $<TARGET_FILE:make_test_pcap>
+)

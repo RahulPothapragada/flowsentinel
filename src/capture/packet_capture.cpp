@@ -72,6 +72,10 @@ std::unique_ptr<PacketCapture> PacketCapture::open_offline(const std::string& pc
     return std::unique_ptr<PacketCapture>(new PacketCapture(handle, handler));
 }
 
+std::unique_ptr<PacketCapture> PacketCapture::wrap(pcap_t* handle, PacketHandler& handler) {
+    return std::unique_ptr<PacketCapture>(new PacketCapture(handle, handler));
+}
+
 PacketCapture::PacketCapture(pcap_t* handle, PacketHandler& handler) noexcept
     : handle_(handle), handler_(handler) {}
 

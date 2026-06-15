@@ -53,6 +53,12 @@ class PacketCapture {
     static std::unique_ptr<PacketCapture> open_offline(const std::string& pcap_file,
                                                        PacketHandler& handler);
 
+    // Wrap an already-opened pcap_t into a PacketCapture. Used by
+    // CapturePool which needs to twiddle the underlying socket (e.g.
+    // PACKET_FANOUT) BEFORE wrapping. Takes ownership of the handle —
+    // the returned PacketCapture's destructor calls pcap_close.
+    static std::unique_ptr<PacketCapture> wrap(pcap_t* handle, PacketHandler& handler);
+
     ~PacketCapture();
 
     PacketCapture(const PacketCapture&) = delete;

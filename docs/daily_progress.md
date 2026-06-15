@@ -12,6 +12,17 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-15 — Day 12 (Week 2, latest+1) — multi-worker capture with PACKET_FANOUT + NUMA pinning
+- Second piece of the production-grade lift. `capture::CapturePool` owns N `PacketCapture` instances on the same interface, each with AF_PACKET PACKET_FANOUT configured against a shared group ID. Kernel distributes packets across workers; each worker runs on its own thread; optional CPU affinity via `cfg.capture.cpu_affinity`.
+- Per-thread detector state — each worker has its own DetectingHandler holding its own per-protocol detectors. No locking on the hot path. ThresholdManager grew to vector-per-detector registration so SIGHUP reloads all worker instances atomically.
+- Offline mode clamps to 1 worker (pcap files are sequential). System test `SystemMultiWorker` pins this — operators can set worker_threads=4 in config and offline replay still works correctly.
+- CPU pinning is best-effort (`pthread_setaffinity_np`). Failing the pin logs a warning but doesn't fail the daemon. Container environments often restrict the syscall; that's fine.
+- Random per-process fanout group ID so two concurrent daemons on the same host don't mix their packet streams.
+- 126 tests passing (was 124; +1 multi-detector-reload unit test, +1 multi-worker system test).
+- DD-026 records: per-thread state vs shared-with-locking tradeoff, FANOUT_HASH choice, why HandlerFactory closure, why offline clamps to 1, why CPU pinning is best-effort, the alert-aggregation gap that XDP-side counting will close later.
+- **Status**: capture is now multi-threaded architecturally. At telecom Mpps rates this is the difference between scaling linearly with cores vs plateauing on one. Test bed numbers come in Week 3 alongside the XDP fast-path lift.
+- **Next**: security hardening (cap bounding, seccomp, unprivileged user via systemd unit), then Prometheus + Grafana.
+
 ## 2026-06-15 — Day 12 (Week 2, latest) — libmnl netlink backend + policy/mechanism split
 - First piece of the production-grade lift after the mentor-spec close-out: refactored NftablesController into pure policy + injected NftBackend mechanism. Two backends ship: ShellNftBackend (popen, what we had) and NetlinkNftBackend (libmnl + libnftnl direct kernel talk).
 - Backend selectable via `mitigation.backend` config field. Default `"netlink"`; `"shell"` available for hardened hosts without libnftnl.

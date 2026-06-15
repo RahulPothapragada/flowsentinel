@@ -35,7 +35,9 @@ void check_positive(int value, const std::string& key) {
 
 CaptureConfig parse_capture(const json& j) {
     require_object(j, "capture");
-    reject_unknown_keys(j, {"interface", "snaplen", "promiscuous", "bpf_filter", "read_timeout_ms"},
+    reject_unknown_keys(j,
+                        {"interface", "snaplen", "promiscuous", "bpf_filter", "read_timeout_ms",
+                         "worker_threads", "cpu_affinity"},
                         "capture");
     CaptureConfig c;
     c.interface = j.at("interface").get<std::string>();
@@ -46,8 +48,14 @@ CaptureConfig parse_capture(const json& j) {
     c.promiscuous = j.value("promiscuous", c.promiscuous);
     c.bpf_filter = j.value("bpf_filter", c.bpf_filter);
     c.read_timeout_ms = j.value("read_timeout_ms", c.read_timeout_ms);
+    c.worker_threads = j.value("worker_threads", c.worker_threads);
+    c.cpu_affinity = j.value("cpu_affinity", std::vector<int>{});
     check_positive(c.snaplen, "capture.snaplen");
     check_positive(c.read_timeout_ms, "capture.read_timeout_ms");
+    if (c.worker_threads < 1 || c.worker_threads > 64) {
+        throw ConfigError("'capture.worker_threads' must be in [1, 64] (got " +
+                          std::to_string(c.worker_threads) + ")");
+    }
     return c;
 }
 
