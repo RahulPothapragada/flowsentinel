@@ -19,6 +19,7 @@
 #include "flowsentinel/detection/icmp_flood.hpp"
 #include "flowsentinel/detection/sctp_flood.hpp"
 #include "flowsentinel/detection/syn_flood.hpp"
+#include "flowsentinel/detection/traffic_anomaly.hpp"
 #include "flowsentinel/detection/udp_flood.hpp"
 #include "flowsentinel/health/health_endpoint.hpp"
 
@@ -54,6 +55,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                      flowsentinel::detection::SynFloodDetector* syn_detector,
                      flowsentinel::detection::UdpFloodDetector* udp_detector,
                      flowsentinel::detection::SctpFloodDetector* sctp_detector,
+                     flowsentinel::detection::TrafficAnomalyDetector* traffic_anomaly,
                      flowsentinel::action::AlertManager& alert_manager,
                      flowsentinel::action::NftablesController& controller,
                      flowsentinel::health::Stats& stats) noexcept
@@ -61,6 +63,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
           syn_detector_(syn_detector),
           udp_detector_(udp_detector),
           sctp_detector_(sctp_detector),
+          traffic_anomaly_(traffic_anomaly),
           alert_manager_(alert_manager),
           controller_(controller),
           stats_(stats) {}
@@ -91,6 +94,11 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                     break;
                 case flowsentinel::core::Protocol::kTcp:
                     ++tcp_count_;
+                    // Track TCP RSTs for traffic_anomaly conn-failure detection.
+                    if (traffic_anomaly_ != nullptr &&
+                        (pi.tcp_flags & flowsentinel::core::TcpFlag::kRst) != 0) {
+                        traffic_anomaly_->note_tcp_rst();
+                    }
                     if (syn_detector_ != nullptr) {
                         flowsentinel::core::Alert alert;
                         if (syn_detector_->on_packet(pi, alert)) {
@@ -185,6 +193,7 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
     flowsentinel::detection::SynFloodDetector* syn_detector_;
     flowsentinel::detection::UdpFloodDetector* udp_detector_;
     flowsentinel::detection::SctpFloodDetector* sctp_detector_;
+    flowsentinel::detection::TrafficAnomalyDetector* traffic_anomaly_;
     flowsentinel::action::AlertManager& alert_manager_;
     flowsentinel::action::NftablesController& controller_;
     flowsentinel::health::Stats& stats_;
@@ -312,6 +321,14 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    flowsentinel::health::Stats stats;
+    std::unique_ptr<flowsentinel::detection::TrafficAnomalyDetector> traffic_anomaly;
+    if (cfg.detection.traffic_anomaly.enabled) {
+        traffic_anomaly.reset(new flowsentinel::detection::TrafficAnomalyDetector(
+            cfg.detection.traffic_anomaly, cfg.capture.interface, stats, *alert_manager));
+        traffic_anomaly->start();
+    }
+
     std::unique_ptr<flowsentinel::action::NftablesController> controller;
     try {
         controller.reset(new flowsentinel::action::NftablesController(cfg.mitigation));
@@ -323,7 +340,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    flowsentinel::health::Stats stats;
     std::unique_ptr<flowsentinel::health::HealthEndpoint> health;
     if (cfg.health.enabled) {
         health.reset(new flowsentinel::health::HealthEndpoint(cfg.health.socket_path, stats));
@@ -340,7 +356,8 @@ int main(int argc, char* argv[]) {
     }
 
     DetectingHandler handler(icmp_detector.get(), syn_detector.get(), udp_detector.get(),
-                             sctp_detector.get(), *alert_manager, *controller, stats);
+                             sctp_detector.get(), traffic_anomaly.get(), *alert_manager,
+                             *controller, stats);
     std::unique_ptr<flowsentinel::capture::PacketCapture> capture;
     try {
         if (pcap_file.empty()) {
@@ -376,6 +393,9 @@ int main(int argc, char* argv[]) {
     g_capture.store(nullptr, std::memory_order_relaxed);
     if (health) {
         health->stop();
+    }
+    if (traffic_anomaly) {
+        traffic_anomaly->stop();
     }
     if (alert_manager) {
         alert_manager->shutdown();

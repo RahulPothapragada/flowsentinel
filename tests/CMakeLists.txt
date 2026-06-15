@@ -112,6 +112,14 @@ target_link_libraries(test_nftables_controller
 )
 gtest_discover_tests(test_nftables_controller)
 
+add_executable(test_traffic_anomaly test_traffic_anomaly.cpp)
+target_link_libraries(test_traffic_anomaly
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_traffic_anomaly)
+
 # --- System / acceptance test ---
 # Builds a helper that synthesises a pcap, then a shell script runs the
 # real flowsentinel binary against it and asserts on log output. This is

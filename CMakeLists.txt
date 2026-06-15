@@ -51,6 +51,7 @@ add_library(flowsentinel_core STATIC
     src/health/health_endpoint.cpp
     src/action/alert_manager.cpp
     src/action/nftables_controller.cpp
+    src/detection/traffic_anomaly.cpp
 )
 target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(flowsentinel_core

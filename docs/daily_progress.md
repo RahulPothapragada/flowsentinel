@@ -12,6 +12,14 @@ Newest entry first. One short entry per working day. Format:
 
 ---
 
+## 2026-06-15 — Day 12 (Week 2) — traffic_anomaly
+- Resumed after a rest. Mentor's spec on the deliverable shifted: standalone prototype + comprehensive documentation, not Jio-codebase integration. Same code; different audience. We push for "production-ready reference daemon" instead of "Jio-internal component" — same engineering bar, more creative freedom on stack choices.
+- `detection::TrafficAnomalyDetector` shipped — last mentor must-have detector. Poll-based (own thread, wakes every window_seconds), reads `/proc/net/dev` + shared atomic counters + a TCP RST counter the hot path increments. Four thresholds: drops, errors, conn-failures (RSTs), spike (current window vs rolling baseline).
+- Bypasses NftablesController on emit — interface anomalies have no per-source IP to blacklist. Action string is `"alert-only"`. SIEM downstream rules pivot on that to distinguish observation from mitigation. Same schema, different consumer.
+- 8 unit tests (114 total). Test-injectable proc reader so we don't depend on host /proc/net/dev. DetectingHandler now notes TCP RSTs to the anomaly detector — one atomic inc per RST observed.
+- DD-023 records: why poll-based not hot-path, why bypass controller, why first poll silent, why 10-sample rolling baseline, why injectable reader.
+- **Next**: `threshold_manager` (SIGHUP live reload — the other mentor must-have), then we open the production-grade lift (libmnl netlink → multi-threaded capture → security hardening → Prometheus+Grafana).
+
 ## 2026-06-09 — Day 6 (Week 2, latest+4) — nftables_controller
 - The biggest remaining piece is in. `action::NftablesController` translates "source X tripped a detector" into `add element ip <table> <set> { <ip> timeout <N>s }`. Dry-run is the default per DD-008 — the operator opts into enforce with `mitigation.enforce: true`.
 - Whitelist short-circuits both modes. IP strings parse via `inet_pton` at construction; bad entries throw `NftablesError` at startup (loud, fail-fast).

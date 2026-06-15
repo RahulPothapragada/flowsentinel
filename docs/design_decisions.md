@@ -4,6 +4,16 @@ Lightweight ADR-style log. One decision per heading. Newest at the top.
 
 ---
 
+## DD-023: TrafficAnomalyDetector — poll-based, bypasses controller, four threshold types
+
+- **Decision**: `detection::TrafficAnomalyDetector` runs on its own thread, wakes every `window_seconds`, snapshots `/proc/net/dev` for the configured interface plus atomic counters from the capture path, and emits an alert when any of four thresholds trip: rx+tx drop delta, rx+tx error delta, TCP RST delta, or packet-rate vs rolling baseline (spike multiplier). Each fires its own named detector ("traffic_anomaly_drops", "traffic_anomaly_errors", "traffic_anomaly_conn_failures", "traffic_anomaly_spike").
+- **Why poll-based, not hot-path**: NIC counter deltas are inherently periodic. Asking the kernel for them per packet would be useless. The TCP RST counter IS hot-path (one atomic inc per RST observed by the decoder), but everything else is read once per window.
+- **Why bypass the controller**: interface-level anomalies have no per-source IP to blacklist. A "your NIC is dropping" alert doesn't translate to "block X.X.X.X". The action string in the JSON is `"alert-only"` — SIEM rules pivot on it to distinguish observation from mitigation. Same alert schema, different consumer pattern.
+- **Why first poll is silent**: deltas need two snapshots. The first poll just records baseline. If the proc reader fails (interface vanished, /proc not readable), baseline resets so the next successful read becomes the new starting point — prevents huge fake deltas.
+- **Why a rolling baseline of 10 samples for spike, with 3 minimum**: smoothing. Single-sample baselines fire false positives on natural traffic bursts. Three samples is the minimum for any statistical claim; ten gives enough history without lagging too far behind on legit ramp-ups.
+- **Why test-injectable proc reader**: unit tests can't depend on the host's `/proc/net/dev` and we don't want CI flakes from interface name mismatches. Same testability pattern as `NftablesController::NftRunner` and `AlertManager`'s explicit-empty-path mode.
+- **Why one thread, not shared with health endpoint**: clean lifecycle. Each long-lived background actor owns its own thread + stop primitive. Joining them is independent in `main()`. The cost of a second thread on a daemon that already has two (capture + health) is irrelevant; the simplicity win is real.
+
 ## DD-022: NftablesController — dry-run by default, idempotent bootstrap, injectable runner for tests
 
 - **Decision**: `action::NftablesController` translates a detection into an nftables blacklist entry with a per-element timeout. Defaults to **dry-run mode** (DD-008); enforce mode is opted into via `mitigation.enforce: true` in the config. Whitelist short-circuits both modes — a whitelisted IP is never blocked, real or simulated. Outcome is a `BlockOutcome` enum (kDryRun, kEnforced, kWhitelisted, kFailed) whose string form lands in the alert JSON's `action` field.
