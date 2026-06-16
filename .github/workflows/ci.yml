@@ -26,6 +26,7 @@ jobs:
             libnftnl-dev \
             libmnl-dev \
             libbpf-dev \
+            libmaxminddb-dev \
             linux-tools-common \
             linux-tools-generic \
             linux-libc-dev \

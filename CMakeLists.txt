@@ -44,6 +44,7 @@ pkg_check_modules(PCAP REQUIRED IMPORTED_TARGET libpcap)
 pkg_check_modules(MNL REQUIRED IMPORTED_TARGET libmnl)
 pkg_check_modules(NFTNL REQUIRED IMPORTED_TARGET libnftnl)
 pkg_check_modules(BPF REQUIRED IMPORTED_TARGET libbpf)
+pkg_check_modules(MAXMINDDB REQUIRED IMPORTED_TARGET libmaxminddb)
 
 # --- BPF object build rule ---------------------------------------------------
 # We compile bpf/flowsentinel_filter.c to a BPF ELF object with clang's BPF
@@ -99,6 +100,7 @@ add_library(flowsentinel_core STATIC
     src/xdp/xdp_program.cpp
     src/forensics/rolling_pcap_buffer.cpp
     src/forensics/forensics_manager.cpp
+    src/enrich/geoip_enricher.cpp
 )
 target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(flowsentinel_core
@@ -109,6 +111,7 @@ target_link_libraries(flowsentinel_core
         PkgConfig::MNL
         PkgConfig::NFTNL
         PkgConfig::BPF
+        PkgConfig::MAXMINDDB
         Threads::Threads
 )
 add_dependencies(flowsentinel_core flowsentinel_bpf)

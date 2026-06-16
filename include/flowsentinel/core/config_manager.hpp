@@ -94,6 +94,20 @@ struct PrometheusConfig {
     int port = 9090;
 };
 
+// MaxMind GeoIP2/GeoLite2 enrichment. When enabled and the configured
+// database files exist, every alert in alerts.jsonl gains source_country
+// (ISO 3166-1 alpha-2) and source_asn / source_asn_org fields. Both DBs
+// are optional; only the loaded one contributes its fields. We do NOT
+// bundle the DB files — they're MaxMind-licensed; operators download
+// from MaxMind (free GeoLite2 with a registered account, or commercial
+// GeoIP2). The paths below default to the standard Debian/Ubuntu
+// install locations from the `geoipupdate` package.
+struct EnrichmentConfig {
+    bool enabled = false;
+    std::string country_db_path = "/usr/share/GeoIP/GeoLite2-Country.mmdb";
+    std::string asn_db_path = "/usr/share/GeoIP/GeoLite2-ASN.mmdb";
+};
+
 // Rolling pcap-on-alert. When a detector trips, the last few thousand
 // packets each worker saw are written out to a .pcap file under
 // output_dir. Lets the operator open the dump in Wireshark and see
@@ -123,6 +137,7 @@ struct Config {
     HealthConfig health;
     PrometheusConfig prometheus;
     ForensicsConfig forensics;
+    EnrichmentConfig enrichment;
 };
 
 class ConfigError : public std::runtime_error {

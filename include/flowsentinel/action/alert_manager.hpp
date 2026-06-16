@@ -14,6 +14,9 @@ class logger;
 }
 
 namespace flowsentinel {
+namespace enrich {
+class GeoIpEnricher;
+}
 namespace action {
 
 class AlertError : public std::runtime_error {
@@ -66,6 +69,15 @@ class AlertManager {
     void emit(const char* detector_name, const char* display_label, const char* action,
               const core::Alert& alert) noexcept;
 
+    // Inject an optional GeoIP enricher. When set, every emit() will
+    // look up the source IP and append source_country / source_asn /
+    // source_asn_org fields to the JSON line (and the human warn-level
+    // log). Non-owning; caller keeps the enricher alive for the lifetime
+    // of this AlertManager. Pass nullptr to disable.
+    void set_enricher(const enrich::GeoIpEnricher* enricher) noexcept {
+        enricher_ = enricher;
+    }
+
     // Drain the dedicated JSON-lines logger. Idempotent.
     void shutdown() noexcept;
 
@@ -82,6 +94,7 @@ class AlertManager {
     std::string jsonl_path_;
     std::atomic<std::uint64_t> emitted_{0};
     bool active_ = false;
+    const enrich::GeoIpEnricher* enricher_ = nullptr;
 };
 
 }  // namespace action

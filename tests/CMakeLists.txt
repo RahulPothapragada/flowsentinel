@@ -158,6 +158,14 @@ target_link_libraries(test_xdp_backend
 )
 gtest_discover_tests(test_xdp_backend)
 
+add_executable(test_geoip_enricher test_geoip_enricher.cpp)
+target_link_libraries(test_geoip_enricher
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_geoip_enricher)
+
 add_executable(test_rolling_pcap_buffer test_rolling_pcap_buffer.cpp)
 target_link_libraries(test_rolling_pcap_buffer
     PRIVATE

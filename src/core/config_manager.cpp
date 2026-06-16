@@ -193,6 +193,20 @@ PrometheusConfig parse_prometheus(const json& j) {
     return p;
 }
 
+EnrichmentConfig parse_enrichment(const json& j) {
+    require_object(j, "enrichment");
+    reject_unknown_keys(j, {"enabled", "country_db_path", "asn_db_path"}, "enrichment");
+    EnrichmentConfig e;
+    e.enabled = j.value("enabled", e.enabled);
+    e.country_db_path = j.value("country_db_path", e.country_db_path);
+    e.asn_db_path = j.value("asn_db_path", e.asn_db_path);
+    if (e.enabled && e.country_db_path.empty() && e.asn_db_path.empty()) {
+        throw ConfigError(
+            "'enrichment.enabled' is true but neither 'country_db_path' nor 'asn_db_path' set");
+    }
+    return e;
+}
+
 ForensicsConfig parse_forensics(const json& j) {
     require_object(j, "forensics");
     reject_unknown_keys(
@@ -236,7 +250,7 @@ Config load_config(const std::string& path) {
     require_object(root, "<root>");
     reject_unknown_keys(root,
                         {"capture", "logging", "detection", "mitigation", "alerting", "health",
-                         "prometheus", "forensics"},
+                         "prometheus", "forensics", "enrichment"},
                         "<root>");
 
     Config cfg;
@@ -254,6 +268,9 @@ Config load_config(const std::string& path) {
         }
         if (root.contains("forensics")) {
             cfg.forensics = parse_forensics(root.at("forensics"));
+        }
+        if (root.contains("enrichment")) {
+            cfg.enrichment = parse_enrichment(root.at("enrichment"));
         }
     } catch (const json::out_of_range& e) {
         throw ConfigError(std::string("missing required key: ") + e.what());

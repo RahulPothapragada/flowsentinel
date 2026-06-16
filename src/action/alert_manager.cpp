@@ -12,6 +12,7 @@
 #include <ctime>
 
 #include "flowsentinel/core/log.hpp"
+#include "flowsentinel/enrich/geoip_enricher.hpp"
 
 namespace flowsentinel {
 namespace action {
@@ -115,23 +116,46 @@ void AlertManager::emit(const char* detector_name, const char* display_label, co
     format_ipv4(alert.dest_ip, dst, sizeof(dst));
     format_iso8601_utc(alert.timestamp, ts, sizeof(ts));
 
+    // Enrich the source IP if we have a GeoIP DB. The lookup is
+    // noexcept and constant-time-ish (B+tree walk on an mmap'd file).
+    enrich::GeoIpInfo geo;
+    geo.country_iso[0] = '\0';
+    geo.asn[0] = '\0';
+    geo.asn_org[0] = '\0';
+    if (enricher_ != nullptr) {
+        enricher_->lookup(alert.source_ip, geo);
+    }
+
     // Human warn-level line — operators read this in the main log.
-    log::warn("{} src={} dst={} observed_rate_pps={} threshold_pps={} action={}", display_label,
-              src, dst, alert.observed_rate_pps, alert.threshold_pps, action);
+    // Country/ASN show up only when non-empty so we don't clutter alerts
+    // that come from RFC1918 sources.
+    if (geo.country_iso[0] != '\0' || geo.asn[0] != '\0') {
+        log::warn(
+            "{} src={} dst={} observed_rate_pps={} threshold_pps={} action={} country={} asn={}",
+            display_label, src, dst, alert.observed_rate_pps, alert.threshold_pps, action,
+            geo.country_iso[0] ? geo.country_iso : "-", geo.asn[0] ? geo.asn : "-");
+    } else {
+        log::warn("{} src={} dst={} observed_rate_pps={} threshold_pps={} action={}", display_label,
+                  src, dst, alert.observed_rate_pps, alert.threshold_pps, action);
+    }
 
     if (!active_) {
         return;
     }
 
     // JSON line for SIEM ingest. Fixed-size stack buffer; snprintf
-    // truncates safely if anything overruns.
-    char line[384];
+    // truncates safely if anything overruns. Country/ASN fields are
+    // included unconditionally (empty string when unknown) so the
+    // JSONL schema stays stable across alerts.
+    char line[640];
     std::snprintf(line, sizeof(line),
                   "{\"timestamp\":\"%s\",\"detector\":\"%s\",\"detector_protocol\":\"%s\","
                   "\"source_ip\":\"%s\",\"dest_ip\":\"%s\",\"observed_rate_pps\":%u,"
-                  "\"threshold_pps\":%u,\"action\":\"%s\"}",
+                  "\"threshold_pps\":%u,\"action\":\"%s\","
+                  "\"source_country\":\"%s\",\"source_asn\":\"%s\",\"source_asn_org\":\"%s\"}",
                   ts, detector_name, core::to_string(alert.detector_protocol), src, dst,
-                  alert.observed_rate_pps, alert.threshold_pps, action);
+                  alert.observed_rate_pps, alert.threshold_pps, action, geo.country_iso, geo.asn,
+                  geo.asn_org);
 
     try {
         jsonl_logger_->info(line);

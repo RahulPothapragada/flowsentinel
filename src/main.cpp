@@ -23,6 +23,7 @@
 #include "flowsentinel/detection/traffic_anomaly.hpp"
 #include "flowsentinel/detection/udp_flood.hpp"
 #include "flowsentinel/engine/threshold_manager.hpp"
+#include "flowsentinel/enrich/geoip_enricher.hpp"
 #include "flowsentinel/forensics/forensics_manager.hpp"
 #include "flowsentinel/health/health_endpoint.hpp"
 #include "flowsentinel/observability/prometheus_exporter.hpp"
@@ -371,6 +372,23 @@ int main(int argc, char* argv[]) {
         flowsentinel::log::error("alert manager failed to start: {}", e.what());
         flowsentinel::core::shutdown_logger();
         return 1;
+    }
+
+    flowsentinel::enrich::GeoIpEnricher enricher;
+    if (cfg.enrichment.enabled) {
+        try {
+            if (!cfg.enrichment.country_db_path.empty()) {
+                enricher.load_country(cfg.enrichment.country_db_path);
+            }
+            if (!cfg.enrichment.asn_db_path.empty()) {
+                enricher.load_asn(cfg.enrichment.asn_db_path);
+            }
+            alert_manager->set_enricher(&enricher);
+        } catch (const flowsentinel::enrich::GeoIpError& e) {
+            // Non-fatal: log and continue without enrichment. Alerts
+            // still ship via JSONL/syslog without country/ASN fields.
+            flowsentinel::log::warn("geoip enrichment disabled: {}", e.what());
+        }
     }
 
     flowsentinel::health::Stats stats;

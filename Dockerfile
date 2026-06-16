@@ -19,6 +19,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libnftnl-dev \
         libmnl-dev \
         libbpf-dev \
+        libmaxminddb-dev \
+        mmdb-bin \
         bpftool \
         linux-libc-dev \
         nlohmann-json3-dev \
