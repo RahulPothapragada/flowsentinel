@@ -97,6 +97,8 @@ add_library(flowsentinel_core STATIC
     src/engine/threshold_manager.cpp
     src/observability/prometheus_exporter.cpp
     src/xdp/xdp_program.cpp
+    src/forensics/rolling_pcap_buffer.cpp
+    src/forensics/forensics_manager.cpp
 )
 target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(flowsentinel_core

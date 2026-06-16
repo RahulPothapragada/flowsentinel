@@ -158,6 +158,22 @@ target_link_libraries(test_xdp_backend
 )
 gtest_discover_tests(test_xdp_backend)
 
+add_executable(test_rolling_pcap_buffer test_rolling_pcap_buffer.cpp)
+target_link_libraries(test_rolling_pcap_buffer
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_rolling_pcap_buffer)
+
+add_executable(test_forensics_manager test_forensics_manager.cpp)
+target_link_libraries(test_forensics_manager
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_forensics_manager)
+
 add_executable(test_xdp_live_attach test_xdp_live_attach.cpp)
 target_compile_definitions(test_xdp_live_attach PRIVATE
     FLOWSENTINEL_BPF_OBJECT_PATH="${CMAKE_BINARY_DIR}/flowsentinel_filter.bpf.o"
@@ -242,4 +258,11 @@ add_test(
 add_test(
     NAME SystemSystemdUnit
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/systemd_unit.sh
+)
+
+add_test(
+    NAME SystemForensicsDump
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/forensics_dump.sh
+            $<TARGET_FILE:flowsentinel>
+            $<TARGET_FILE:make_test_pcap>
 )

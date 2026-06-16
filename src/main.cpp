@@ -23,6 +23,7 @@
 #include "flowsentinel/detection/traffic_anomaly.hpp"
 #include "flowsentinel/detection/udp_flood.hpp"
 #include "flowsentinel/engine/threshold_manager.hpp"
+#include "flowsentinel/forensics/forensics_manager.hpp"
 #include "flowsentinel/health/health_endpoint.hpp"
 #include "flowsentinel/observability/prometheus_exporter.hpp"
 #include "flowsentinel/xdp/xdp_program.hpp"
@@ -73,7 +74,9 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                      flowsentinel::detection::TrafficAnomalyDetector* traffic_anomaly,
                      flowsentinel::action::AlertManager& alert_manager,
                      flowsentinel::action::NftablesController& controller,
-                     flowsentinel::health::Stats& stats) noexcept
+                     flowsentinel::health::Stats& stats,
+                     flowsentinel::forensics::ForensicsManager* forensics, std::size_t worker_idx,
+                     flowsentinel::forensics::RollingPcapBuffer* forensic_buffer) noexcept
         : icmp_detector_(icmp_detector),
           syn_detector_(syn_detector),
           udp_detector_(udp_detector),
@@ -81,13 +84,31 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
           traffic_anomaly_(traffic_anomaly),
           alert_manager_(alert_manager),
           controller_(controller),
-          stats_(stats) {}
+          stats_(stats),
+          forensics_(forensics),
+          worker_idx_(worker_idx),
+          forensic_buffer_(forensic_buffer) {}
 
     void on_packet(const flowsentinel::core::Timestamp& ts, const std::uint8_t* data,
                    std::size_t cap_len) noexcept override {
         ++packet_count_;
         total_bytes_ += cap_len;
         stats_.packets.fetch_add(1, std::memory_order_relaxed);
+
+        // Push every packet into the worker's forensic ring before
+        // decoding — we want the dump to include malformed packets too,
+        // since "exactly what arrived at the moment of detection" is
+        // the whole point of the buffer. No-op when forensics disabled.
+        if (forensic_buffer_ != nullptr) {
+            const auto secs =
+                std::chrono::duration_cast<std::chrono::seconds>(ts.time_since_epoch()).count();
+            const auto usecs =
+                std::chrono::duration_cast<std::chrono::microseconds>(ts.time_since_epoch())
+                    .count() %
+                1000000;
+            forensic_buffer_->push(static_cast<std::int64_t>(secs),
+                                   static_cast<std::int32_t>(usecs), data, cap_len, cap_len);
+        }
 
         flowsentinel::core::PacketInfo pi;
         if (!flowsentinel::decoder::decode(ts, data, cap_len, pi)) {
@@ -104,6 +125,10 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                             alert_manager_.emit("icmp_flood", "ICMP_FLOOD",
                                                 flowsentinel::action::to_string(outcome), alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
+                            if (forensics_ != nullptr) {
+                                forensics_->request_dump(worker_idx_, "icmp_flood",
+                                                         alert.source_ip);
+                            }
                         }
                     }
                     break;
@@ -121,6 +146,9 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                             alert_manager_.emit("syn_flood", "SYN_FLOOD",
                                                 flowsentinel::action::to_string(outcome), alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
+                            if (forensics_ != nullptr) {
+                                forensics_->request_dump(worker_idx_, "syn_flood", alert.source_ip);
+                            }
                         }
                     }
                     break;
@@ -133,6 +161,9 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                             alert_manager_.emit("udp_flood", "UDP_FLOOD",
                                                 flowsentinel::action::to_string(outcome), alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
+                            if (forensics_ != nullptr) {
+                                forensics_->request_dump(worker_idx_, "udp_flood", alert.source_ip);
+                            }
                         }
                     }
                     break;
@@ -145,6 +176,10 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
                             alert_manager_.emit("sctp_flood", "SCTP_FLOOD",
                                                 flowsentinel::action::to_string(outcome), alert);
                             stats_.alerts.fetch_add(1, std::memory_order_relaxed);
+                            if (forensics_ != nullptr) {
+                                forensics_->request_dump(worker_idx_, "sctp_flood",
+                                                         alert.source_ip);
+                            }
                         }
                     }
                     break;
@@ -212,6 +247,9 @@ class DetectingHandler : public flowsentinel::capture::PacketHandler {
     flowsentinel::action::AlertManager& alert_manager_;
     flowsentinel::action::NftablesController& controller_;
     flowsentinel::health::Stats& stats_;
+    flowsentinel::forensics::ForensicsManager* forensics_;
+    std::size_t worker_idx_;
+    flowsentinel::forensics::RollingPcapBuffer* forensic_buffer_;
     std::uint64_t packet_count_ = 0;
     std::uint64_t total_bytes_ = 0;
     std::uint64_t icmp_count_ = 0;
@@ -379,6 +417,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    flowsentinel::forensics::ForensicsManager forensics(cfg.forensics, worker_count);
+    forensics.start();
+
     std::unique_ptr<flowsentinel::health::HealthEndpoint> health;
     if (cfg.health.enabled) {
         health.reset(new flowsentinel::health::HealthEndpoint(cfg.health.socket_path, stats));
@@ -422,9 +463,9 @@ int main(int argc, char* argv[]) {
                 static_cast<std::uint32_t>(cfg.detection.sctp_flood.threshold_pps),
                 std::chrono::seconds(cfg.detection.sctp_flood.window_seconds)));
         }
-        std::unique_ptr<DetectingHandler> handler(
-            new DetectingHandler(ws.icmp.get(), ws.syn.get(), ws.udp.get(), ws.sctp.get(),
-                                 traffic_anomaly.get(), *alert_manager, *controller, stats));
+        std::unique_ptr<DetectingHandler> handler(new DetectingHandler(
+            ws.icmp.get(), ws.syn.get(), ws.udp.get(), ws.sctp.get(), traffic_anomaly.get(),
+            *alert_manager, *controller, stats, &forensics, i, forensics.buffer_for(i)));
         ws.handler = handler.get();
         return std::unique_ptr<flowsentinel::capture::PacketHandler>(handler.release());
     };
@@ -554,6 +595,7 @@ int main(int argc, char* argv[]) {
     if (traffic_anomaly) {
         traffic_anomaly->stop();
     }
+    forensics.stop();
     if (alert_manager) {
         alert_manager->shutdown();
     }

@@ -94,6 +94,26 @@ struct PrometheusConfig {
     int port = 9090;
 };
 
+// Rolling pcap-on-alert. When a detector trips, the last few thousand
+// packets each worker saw are written out to a .pcap file under
+// output_dir. Lets the operator open the dump in Wireshark and see
+// exactly what the daemon saw at the moment of the detection — the
+// equivalent of a flight-data recorder for the network path.
+struct ForensicsConfig {
+    bool enabled = false;
+    std::string output_dir = "forensics";
+    // Per-worker ring memory budget. Default 16 MB × N workers.
+    int buffer_bytes_per_worker = 16 * 1024 * 1024;
+    // Max bytes stored per packet (excess truncated; original wire length
+    // is preserved in the pcap record header).
+    int snaplen = 2048;
+    // Retain at most this many dump files; older ones are unlinked.
+    int max_files = 100;
+    // Pending writer-queue cap; further dumps are dropped (counted) so a
+    // burst of alerts can't starve memory.
+    int max_queue = 32;
+};
+
 struct Config {
     CaptureConfig capture;
     LoggingConfig logging;
@@ -102,6 +122,7 @@ struct Config {
     AlertingConfig alerting;
     HealthConfig health;
     PrometheusConfig prometheus;
+    ForensicsConfig forensics;
 };
 
 class ConfigError : public std::runtime_error {

@@ -193,6 +193,31 @@ PrometheusConfig parse_prometheus(const json& j) {
     return p;
 }
 
+ForensicsConfig parse_forensics(const json& j) {
+    require_object(j, "forensics");
+    reject_unknown_keys(
+        j,
+        {"enabled", "output_dir", "buffer_bytes_per_worker", "snaplen", "max_files", "max_queue"},
+        "forensics");
+    ForensicsConfig f;
+    f.enabled = j.value("enabled", f.enabled);
+    f.output_dir = j.value("output_dir", f.output_dir);
+    f.buffer_bytes_per_worker = j.value("buffer_bytes_per_worker", f.buffer_bytes_per_worker);
+    f.snaplen = j.value("snaplen", f.snaplen);
+    f.max_files = j.value("max_files", f.max_files);
+    f.max_queue = j.value("max_queue", f.max_queue);
+    if (f.enabled) {
+        if (f.output_dir.empty()) {
+            throw ConfigError("'forensics.output_dir' must be non-empty when enabled");
+        }
+        check_positive(f.buffer_bytes_per_worker, "forensics.buffer_bytes_per_worker");
+        check_positive(f.snaplen, "forensics.snaplen");
+        check_positive(f.max_files, "forensics.max_files");
+        check_positive(f.max_queue, "forensics.max_queue");
+    }
+    return f;
+}
+
 }  // namespace
 
 Config load_config(const std::string& path) {
@@ -209,9 +234,10 @@ Config load_config(const std::string& path) {
     }
 
     require_object(root, "<root>");
-    reject_unknown_keys(
-        root, {"capture", "logging", "detection", "mitigation", "alerting", "health", "prometheus"},
-        "<root>");
+    reject_unknown_keys(root,
+                        {"capture", "logging", "detection", "mitigation", "alerting", "health",
+                         "prometheus", "forensics"},
+                        "<root>");
 
     Config cfg;
     try {
@@ -225,6 +251,9 @@ Config load_config(const std::string& path) {
         }
         if (root.contains("prometheus")) {
             cfg.prometheus = parse_prometheus(root.at("prometheus"));
+        }
+        if (root.contains("forensics")) {
+            cfg.forensics = parse_forensics(root.at("forensics"));
         }
     } catch (const json::out_of_range& e) {
         throw ConfigError(std::string("missing required key: ") + e.what());
