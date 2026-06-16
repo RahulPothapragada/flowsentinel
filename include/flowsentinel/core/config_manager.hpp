@@ -66,10 +66,13 @@ struct MitigationConfig {
     bool enforce = false;
     // "netlink" (default) talks libmnl + libnftnl direct to the kernel
     // for per-alert add_element. "shell" pipes nft scripts through
-    // popen("nft -f -"). See DD-025 for the tradeoffs. Bootstrap is
-    // shell-based in both backends because the drop-rule expression is
-    // cleaner via nft and only runs once.
+    // popen("nft -f -"). "xdp" pushes the source IP into the eBPF
+    // blacklist map so the XDP program drops at the NIC driver — needs
+    // xdp_object_path set and an XdpProgram loaded by main. See DD-025
+    // and DD-029.
     std::string backend = "netlink";
+    // Path to the compiled BPF object; required when backend == "xdp".
+    std::string xdp_object_path;
 };
 
 struct AlertingConfig {

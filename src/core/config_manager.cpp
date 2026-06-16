@@ -133,9 +133,10 @@ DetectionConfig parse_detection(const json& j) {
 
 MitigationConfig parse_mitigation(const json& j) {
     require_object(j, "mitigation");
-    reject_unknown_keys(
-        j, {"nft_table", "nft_set", "block_duration_seconds", "whitelist", "enforce", "backend"},
-        "mitigation");
+    reject_unknown_keys(j,
+                        {"nft_table", "nft_set", "block_duration_seconds", "whitelist", "enforce",
+                         "backend", "xdp_object_path"},
+                        "mitigation");
     MitigationConfig m;
     m.nft_table = j.value("nft_table", m.nft_table);
     m.nft_set = j.value("nft_set", m.nft_set);
@@ -143,9 +144,13 @@ MitigationConfig parse_mitigation(const json& j) {
     m.whitelist = j.value("whitelist", std::vector<std::string>{});
     m.enforce = j.value("enforce", m.enforce);
     m.backend = j.value("backend", m.backend);
-    if (m.backend != "shell" && m.backend != "netlink") {
-        throw ConfigError("'mitigation.backend' must be 'shell' or 'netlink' (got '" + m.backend +
-                          "')");
+    if (m.backend != "shell" && m.backend != "netlink" && m.backend != "xdp") {
+        throw ConfigError("'mitigation.backend' must be 'shell', 'netlink', or 'xdp' (got '" +
+                          m.backend + "')");
+    }
+    m.xdp_object_path = j.value("xdp_object_path", m.xdp_object_path);
+    if (m.backend == "xdp" && m.xdp_object_path.empty()) {
+        throw ConfigError("'mitigation.xdp_object_path' must be set when backend='xdp'");
     }
     check_positive(m.block_duration_seconds, "mitigation.block_duration_seconds");
     return m;

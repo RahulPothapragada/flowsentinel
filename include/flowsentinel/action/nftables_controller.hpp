@@ -14,6 +14,9 @@
 #include "flowsentinel/core/types.hpp"
 
 namespace flowsentinel {
+namespace xdp {
+class XdpProgram;
+}
 namespace action {
 
 class NftablesError : public std::runtime_error {
@@ -46,7 +49,14 @@ const char* to_string(BlockOutcome o) noexcept;
 class NftablesController {
   public:
     // Production constructor: picks a backend based on cfg.backend.
+    // Throws NftablesError if cfg.backend == "xdp" — that variant needs
+    // an XdpProgram (use the overload below).
     explicit NftablesController(const core::MitigationConfig& cfg);
+
+    // XDP-aware constructor: same selection logic as above, but
+    // cfg.backend == "xdp" now resolves to an XdpBackend wrapping the
+    // supplied program. Other backend values still pick shell/netlink.
+    NftablesController(const core::MitigationConfig& cfg, xdp::XdpProgram& xdp_program);
 
     // Test/explicit constructor: caller supplies the backend.
     NftablesController(const core::MitigationConfig& cfg, std::unique_ptr<NftBackend> backend);

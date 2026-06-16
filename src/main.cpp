@@ -25,6 +25,7 @@
 #include "flowsentinel/engine/threshold_manager.hpp"
 #include "flowsentinel/health/health_endpoint.hpp"
 #include "flowsentinel/observability/prometheus_exporter.hpp"
+#include "flowsentinel/xdp/xdp_program.hpp"
 
 namespace {
 
@@ -342,9 +343,30 @@ int main(int argc, char* argv[]) {
         traffic_anomaly->start();
     }
 
+    std::unique_ptr<flowsentinel::xdp::XdpProgram> xdp_program;
+    if (cfg.mitigation.backend == "xdp") {
+        try {
+            xdp_program.reset(new flowsentinel::xdp::XdpProgram());
+            xdp_program->load(cfg.mitigation.xdp_object_path);
+            // Attach to NIC is intentionally deferred — DD-029 covers the
+            // live-attach system test separately. The control plane
+            // (detector -> XdpBackend -> map) is exercised regardless.
+        } catch (const flowsentinel::xdp::XdpError& e) {
+            flowsentinel::log::error("xdp program load failed: {}", e.what());
+            alert_manager->shutdown();
+            flowsentinel::core::shutdown_logger();
+            return 1;
+        }
+    }
+
     std::unique_ptr<flowsentinel::action::NftablesController> controller;
     try {
-        controller.reset(new flowsentinel::action::NftablesController(cfg.mitigation));
+        if (xdp_program) {
+            controller.reset(
+                new flowsentinel::action::NftablesController(cfg.mitigation, *xdp_program));
+        } else {
+            controller.reset(new flowsentinel::action::NftablesController(cfg.mitigation));
+        }
         controller->bootstrap();
     } catch (const flowsentinel::action::NftablesError& e) {
         flowsentinel::log::error("nftables controller failed: {}", e.what());

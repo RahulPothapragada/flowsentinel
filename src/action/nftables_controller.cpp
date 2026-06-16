@@ -6,6 +6,7 @@
 
 #include "flowsentinel/action/netlink_nft_backend.hpp"
 #include "flowsentinel/action/shell_nft_backend.hpp"
+#include "flowsentinel/action/xdp_nft_backend.hpp"
 #include "flowsentinel/core/log.hpp"
 
 namespace flowsentinel {
@@ -23,6 +24,11 @@ bool parse_ipv4(const std::string& s, core::IpV4Addr& out) {
 }
 
 std::unique_ptr<NftBackend> make_backend(const std::string& kind) {
+    if (kind == "xdp") {
+        throw NftablesError(
+            "backend='xdp' requires NftablesController(cfg, XdpProgram&) constructor — the XDP "
+            "backend needs a loaded BPF program injected by main");
+    }
     if (kind == "shell") {
         return std::unique_ptr<NftBackend>(new ShellNftBackend());
     }
@@ -30,6 +36,13 @@ std::unique_ptr<NftBackend> make_backend(const std::string& kind) {
     // a loud config-load error elsewhere; the controller doesn't double-
     // validate here.
     return std::unique_ptr<NftBackend>(new NetlinkNftBackend());
+}
+
+std::unique_ptr<NftBackend> make_backend_xdp(const std::string& kind, xdp::XdpProgram& program) {
+    if (kind == "xdp") {
+        return std::unique_ptr<NftBackend>(new XdpBackend(program));
+    }
+    return make_backend(kind);
 }
 
 }  // namespace
@@ -49,7 +62,14 @@ const char* to_string(BlockOutcome o) noexcept {
 }
 
 NftablesController::NftablesController(const core::MitigationConfig& cfg)
-    : NftablesController(cfg, make_backend(cfg.backend)) {}
+    : NftablesController(cfg, cfg.backend == "xdp"
+                                  ? throw NftablesError("backend=xdp requires NftablesController("
+                                                        "cfg, XdpProgram&) constructor")
+                                  : make_backend(cfg.backend)) {}
+
+NftablesController::NftablesController(const core::MitigationConfig& cfg,
+                                       xdp::XdpProgram& xdp_program)
+    : NftablesController(cfg, make_backend_xdp(cfg.backend, xdp_program)) {}
 
 NftablesController::NftablesController(const core::MitigationConfig& cfg,
                                        std::unique_ptr<NftBackend> backend)
