@@ -158,6 +158,17 @@ target_link_libraries(test_xdp_backend
 )
 gtest_discover_tests(test_xdp_backend)
 
+add_executable(test_xdp_live_attach test_xdp_live_attach.cpp)
+target_compile_definitions(test_xdp_live_attach PRIVATE
+    FLOWSENTINEL_BPF_OBJECT_PATH="${CMAKE_BINARY_DIR}/flowsentinel_filter.bpf.o"
+)
+target_link_libraries(test_xdp_live_attach
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_xdp_live_attach)
+
 # --- System / acceptance test ---
 # Builds a helper that synthesises a pcap, then a shell script runs the
 # real flowsentinel binary against it and asserts on log output. This is
