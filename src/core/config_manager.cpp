@@ -193,6 +193,24 @@ PrometheusConfig parse_prometheus(const json& j) {
     return p;
 }
 
+ControlConfig parse_control(const json& j) {
+    require_object(j, "control");
+    reject_unknown_keys(j, {"enabled", "bind_address", "port"}, "control");
+    ControlConfig c;
+    c.enabled = j.value("enabled", c.enabled);
+    c.bind_address = j.value("bind_address", c.bind_address);
+    c.port = j.value("port", c.port);
+    if (c.enabled) {
+        if (c.bind_address.empty()) {
+            throw ConfigError("'control.bind_address' must be non-empty when enabled");
+        }
+        if (c.port < 1 || c.port > 65535) {
+            throw ConfigError("'control.port' must be in [1, 65535] when enabled");
+        }
+    }
+    return c;
+}
+
 EnrichmentConfig parse_enrichment(const json& j) {
     require_object(j, "enrichment");
     reject_unknown_keys(j, {"enabled", "country_db_path", "asn_db_path"}, "enrichment");
@@ -250,7 +268,7 @@ Config load_config(const std::string& path) {
     require_object(root, "<root>");
     reject_unknown_keys(root,
                         {"capture", "logging", "detection", "mitigation", "alerting", "health",
-                         "prometheus", "forensics", "enrichment"},
+                         "prometheus", "forensics", "enrichment", "control"},
                         "<root>");
 
     Config cfg;
@@ -271,6 +289,9 @@ Config load_config(const std::string& path) {
         }
         if (root.contains("enrichment")) {
             cfg.enrichment = parse_enrichment(root.at("enrichment"));
+        }
+        if (root.contains("control")) {
+            cfg.control = parse_control(root.at("control"));
         }
     } catch (const json::out_of_range& e) {
         throw ConfigError(std::string("missing required key: ") + e.what());

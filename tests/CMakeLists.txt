@@ -158,6 +158,14 @@ target_link_libraries(test_xdp_backend
 )
 gtest_discover_tests(test_xdp_backend)
 
+add_executable(test_rest_server test_rest_server.cpp)
+target_link_libraries(test_rest_server
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_rest_server)
+
 add_executable(test_geoip_enricher test_geoip_enricher.cpp)
 target_link_libraries(test_geoip_enricher
     PRIVATE
@@ -271,6 +279,13 @@ add_test(
 add_test(
     NAME SystemForensicsDump
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/forensics_dump.sh
+            $<TARGET_FILE:flowsentinel>
+            $<TARGET_FILE:make_test_pcap>
+)
+
+add_test(
+    NAME SystemRestApi
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/rest_api.sh
             $<TARGET_FILE:flowsentinel>
             $<TARGET_FILE:make_test_pcap>
 )

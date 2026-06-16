@@ -94,6 +94,15 @@ struct PrometheusConfig {
     int port = 9090;
 };
 
+// REST control API. Mirrors the Prometheus exporter defensive posture
+// (bind 127.0.0.1, no TLS, no auth — put a reverse proxy in front in
+// production). Endpoints documented in DD-033.
+struct ControlConfig {
+    bool enabled = false;
+    std::string bind_address = "127.0.0.1";
+    int port = 9091;
+};
+
 // MaxMind GeoIP2/GeoLite2 enrichment. When enabled and the configured
 // database files exist, every alert in alerts.jsonl gains source_country
 // (ISO 3166-1 alpha-2) and source_asn / source_asn_org fields. Both DBs
@@ -138,6 +147,7 @@ struct Config {
     PrometheusConfig prometheus;
     ForensicsConfig forensics;
     EnrichmentConfig enrichment;
+    ControlConfig control;
 };
 
 class ConfigError : public std::runtime_error {

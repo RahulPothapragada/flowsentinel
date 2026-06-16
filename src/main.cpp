@@ -12,6 +12,7 @@
 #include "flowsentinel/action/nftables_controller.hpp"
 #include "flowsentinel/capture/capture_pool.hpp"
 #include "flowsentinel/capture/packet_capture.hpp"
+#include "flowsentinel/control/rest_server.hpp"
 #include "flowsentinel/core/config_manager.hpp"
 #include "flowsentinel/core/log.hpp"
 #include "flowsentinel/core/logger.hpp"
@@ -587,6 +588,39 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // REST control API — same shape as the Prometheus exporter but a
+    // smaller, JSON-oriented surface meant for human / deploy-script
+    // use (curl, dashboards). Bind defaults to 127.0.0.1.
+    std::unique_ptr<flowsentinel::control::RestServer> rest;
+    if (cfg.control.enabled) {
+        auto status_source = [&]() -> flowsentinel::control::StatusSnapshot {
+            flowsentinel::control::StatusSnapshot s{};
+            for (const auto& ws : worker_states) {
+                if (ws.handler != nullptr) {
+                    s.packets_total += ws.handler->packet_count();
+                    s.bytes_total += ws.handler->total_bytes();
+                    s.alerts_total += ws.handler->total_alerts();
+                }
+            }
+            if (controller) {
+                s.mitigation_dry_run = controller->dry_run_count();
+                s.mitigation_enforced = controller->enforced_count();
+                s.mitigation_whitelisted = controller->whitelisted_count();
+                s.mitigation_failed = controller->failed_count();
+            }
+            return s;
+        };
+        rest.reset(new flowsentinel::control::RestServer(cfg.control.bind_address, cfg.control.port,
+                                                         status_source, controller.get(),
+                                                         &threshold_manager));
+        try {
+            rest->start();
+        } catch (const flowsentinel::control::RestError& e) {
+            flowsentinel::log::error("rest control api failed to start: {}", e.what());
+            rest.reset();
+        }
+    }
+
     g_pool.store(pool.get(), std::memory_order_relaxed);
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
@@ -612,6 +646,9 @@ int main(int argc, char* argv[]) {
     }
     if (traffic_anomaly) {
         traffic_anomaly->stop();
+    }
+    if (rest) {
+        rest->stop();
     }
     forensics.stop();
     if (alert_manager) {

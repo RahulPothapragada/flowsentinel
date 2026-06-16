@@ -101,6 +101,7 @@ add_library(flowsentinel_core STATIC
     src/forensics/rolling_pcap_buffer.cpp
     src/forensics/forensics_manager.cpp
     src/enrich/geoip_enricher.cpp
+    src/control/rest_server.cpp
 )
 target_include_directories(flowsentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(flowsentinel_core
