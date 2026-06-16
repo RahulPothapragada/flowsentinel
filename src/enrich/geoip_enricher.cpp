@@ -15,14 +15,24 @@ namespace enrich {
 namespace {
 
 // Copy a libmaxminddb UTF-8 entry into a fixed-size C-string buffer.
-// Truncates at bufsize-1 and always NUL-terminates. No allocation.
+// Truncates at bufsize-1, always NUL-terminates, and replaces any byte
+// that would break a JSON string literal (control chars, ", \) with '_'.
+// UTF-8 multi-byte sequences are preserved because their bytes are all
+// >= 0x80 and don't collide with the sanitised set.
 void copy_utf8_string(const MMDB_entry_data_s& entry, char* dst, std::size_t bufsize) noexcept {
     if (!entry.has_data || entry.type != MMDB_DATA_TYPE_UTF8_STRING || bufsize == 0) {
         dst[0] = '\0';
         return;
     }
     const std::size_t n = std::min(static_cast<std::size_t>(entry.data_size), bufsize - 1);
-    std::memcpy(dst, entry.utf8_string, n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned char c = static_cast<unsigned char>(entry.utf8_string[i]);
+        if (c < 0x20 || c == '"' || c == '\\') {
+            dst[i] = '_';
+        } else {
+            dst[i] = static_cast<char>(c);
+        }
+    }
     dst[n] = '\0';
 }
 

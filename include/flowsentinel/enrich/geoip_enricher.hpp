@@ -33,10 +33,15 @@ struct GeoIpInfo {
 // Either DB is optional; missing files just mean the corresponding
 // fields stay empty in lookups.
 //
-// Thread safety: libmaxminddb's MMDB_lookup_string is thread-safe over a
-// const MMDB_s* — multiple worker threads can call lookup() concurrently
-// without external synchronisation. We only lock around load/unload of
-// the database pointers (cold path).
+// Thread safety: libmaxminddb's MMDB_lookup_sockaddr is thread-safe over
+// a const MMDB_s* — once load_country/load_asn have completed, multiple
+// worker threads can call lookup() concurrently without external
+// synchronisation. However, lookup() reads the database pointers without
+// acquiring the mutex; it is the caller's responsibility to sequence all
+// load_*() calls BEFORE any lookup() — typically by doing all loads in
+// main before the capture pool starts. Reloading at runtime would need a
+// pointer-swap protocol (e.g. RCU); we don't currently support that
+// because the deployment model is "load at startup, never reload."
 //
 // Memory: an MMDB database is mmap'd by libmaxminddb; the file stays
 // resident in page cache as long as we hold an open handle. A typical
