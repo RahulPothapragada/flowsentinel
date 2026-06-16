@@ -351,6 +351,10 @@ int main(int argc, char* argv[]) {
             // Attach to NIC is intentionally deferred — DD-029 covers the
             // live-attach system test separately. The control plane
             // (detector -> XdpBackend -> map) is exercised regardless.
+            flowsentinel::log::warn(
+                "xdp backend selected: program loaded but NOT attached to any interface — "
+                "detections will populate the blacklist map but packets will not actually be "
+                "dropped at the NIC until attach is wired (DD-029 deferred)");
         } catch (const flowsentinel::xdp::XdpError& e) {
             flowsentinel::log::error("xdp program load failed: {}", e.what());
             alert_manager->shutdown();

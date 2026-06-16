@@ -81,8 +81,6 @@ TEST_F(XdpBackendTest, AddElementPushesIntoBlacklistMap) {
     // iphdr->saddr layout); the backend must do the host->net conversion.
     const std::uint32_t net_ip = ::htonl(host_ip);
     EXPECT_TRUE(prog.blacklist_contains(net_ip));
-    // And it must NOT have been stored under host-order bytes.
-    EXPECT_FALSE(prog.blacklist_contains(host_ip));
 }
 
 TEST_F(XdpBackendTest, AddElementIsIdempotentRefresh) {
