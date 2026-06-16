@@ -1,5 +1,7 @@
 #include "flowsentinel/forensics/rolling_pcap_buffer.hpp"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -94,7 +96,12 @@ RollingPcapBuffer::Snapshot RollingPcapBuffer::snapshot() const {
 
 bool RollingPcapBuffer::write_pcap_file(const std::string& path, const Snapshot& snap,
                                         std::uint32_t snaplen) noexcept {
-    std::FILE* fp = std::fopen(path.c_str(), "wb");
+    // Write to `path.tmp` then atomic-rename so a daemon crash mid-write
+    // never leaves a half-formed pcap on disk that Wireshark would
+    // reject. POSIX rename(2) is atomic when src/dst are on the same
+    // filesystem, which they are by construction here.
+    const std::string tmp_path = path + ".tmp";
+    std::FILE* fp = std::fopen(tmp_path.c_str(), "wb");
     if (fp == nullptr) {
         return false;
     }
@@ -109,6 +116,7 @@ bool RollingPcapBuffer::write_pcap_file(const std::string& path, const Snapshot&
     gh.linktype = kLinkTypeEthernet;
     if (std::fwrite(&gh, sizeof(gh), 1, fp) != 1) {
         std::fclose(fp);
+        ::unlink(tmp_path.c_str());
         return false;
     }
 
@@ -121,17 +129,27 @@ bool RollingPcapBuffer::write_pcap_file(const std::string& path, const Snapshot&
         rh.origlen = sh.origlen;
         if (std::fwrite(&rh, sizeof(rh), 1, fp) != 1) {
             std::fclose(fp);
+            ::unlink(tmp_path.c_str());
             return false;
         }
         if (sh.caplen > 0) {
             if (std::fwrite(snap.payloads.data() + payload_offset, sh.caplen, 1, fp) != 1) {
                 std::fclose(fp);
+                ::unlink(tmp_path.c_str());
                 return false;
             }
             payload_offset += sh.caplen;
         }
     }
-    return std::fclose(fp) == 0;
+    if (std::fclose(fp) != 0) {
+        ::unlink(tmp_path.c_str());
+        return false;
+    }
+    if (::rename(tmp_path.c_str(), path.c_str()) != 0) {
+        ::unlink(tmp_path.c_str());
+        return false;
+    }
+    return true;
 }
 
 }  // namespace forensics
