@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         clang \
         clang-format \
         clang-tidy \
+        libclang-rt-18-dev \
         lld \
         libpcap-dev \
         nftables \

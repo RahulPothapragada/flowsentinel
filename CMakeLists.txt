@@ -123,5 +123,10 @@ target_link_libraries(flowsentinel
         spdlog::spdlog
 )
 
+option(FLOWSENTINEL_BUILD_FUZZERS "Build libFuzzer harnesses (requires clang)" OFF)
+
 enable_testing()
 add_subdirectory(tests)
+if(FLOWSENTINEL_BUILD_FUZZERS)
+    add_subdirectory(tests/fuzz)
+endif()
