@@ -46,7 +46,8 @@ std::string make_tmpdir(const char* prefix) {
 }
 
 void rm_rf(const std::string& path) {
-    (void)std::system(("rm -rf '" + path + "'").c_str());
+    const int rc = std::system(("rm -rf '" + path + "'").c_str());
+    (void)rc;  // best-effort cleanup; (void) alone doesn't satisfy warn_unused_result
 }
 
 void write_config(const std::string& path, int icmp_threshold, int syn_threshold,

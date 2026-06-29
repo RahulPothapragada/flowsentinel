@@ -97,8 +97,9 @@ TEST_F(ForensicsManagerTest, EnabledManagerWritesPcapOnDump) {
     const std::string cmd = "ls '" + out_dir_ + "' | grep -c .pcap";
     std::FILE* fp = ::popen(cmd.c_str(), "r");
     ASSERT_NE(fp, nullptr);
-    char buf2[32];
-    std::fread(buf2, 1, sizeof(buf2), fp);
+    char buf2[32] = {};
+    const std::size_t n = std::fread(buf2, 1, sizeof(buf2) - 1, fp);
+    buf2[n] = '\0';
     ::pclose(fp);
     EXPECT_GT(std::atoi(buf2), 0);
 
@@ -137,8 +138,9 @@ TEST_F(ForensicsManagerTest, RotationKeepsOnlyMaxFiles) {
     const std::string cmd = "ls '" + out_dir_ + "' | grep -c .pcap";
     std::FILE* fp = ::popen(cmd.c_str(), "r");
     ASSERT_NE(fp, nullptr);
-    char buf2[32];
-    std::fread(buf2, 1, sizeof(buf2), fp);
+    char buf2[32] = {};
+    const std::size_t n = std::fread(buf2, 1, sizeof(buf2) - 1, fp);
+    buf2[n] = '\0';
     ::pclose(fp);
     EXPECT_LE(std::atoi(buf2), 3);
 

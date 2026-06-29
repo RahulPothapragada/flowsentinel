@@ -35,7 +35,8 @@ std::string make_tmpdir(const char* prefix) {
 }
 
 void rm_rf(const std::string& path) {
-    (void)std::system(("rm -rf '" + path + "'").c_str());
+    const int rc = std::system(("rm -rf '" + path + "'").c_str());
+    (void)rc;  // best-effort cleanup; (void) alone doesn't satisfy warn_unused_result
 }
 
 std::vector<std::string> read_lines(const std::string& path) {

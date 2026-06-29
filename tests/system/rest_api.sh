@@ -18,26 +18,40 @@ fi
 
 TMPDIR=$(mktemp -d -t flowsentinel-rest-XXXXXX)
 cleanup() {
+    # Close the FIFO writer first so the daemon hits EOF and unblocks its
+    # capture loop, then make sure both processes are gone.
+    if [[ -n "${FEED_PID:-}" ]]; then
+        kill -KILL "$FEED_PID" 2>/dev/null || true
+    fi
     if [[ -n "${DAEMON_PID:-}" ]]; then
         kill -TERM "$DAEMON_PID" 2>/dev/null || true
         wait "$DAEMON_PID" 2>/dev/null || true
+    fi
+    if [[ -n "${FEED_PID:-}" ]]; then
+        wait "$FEED_PID" 2>/dev/null || true
     fi
     rm -rf "$TMPDIR"
 }
 trap cleanup EXIT
 
-PCAP="$TMPDIR/flood.pcap"
+PCAP="$TMPDIR/flood.pcap"          # FIFO the daemon reads from
+PCAP_DATA="$TMPDIR/flood.data"     # real pcap bytes fed into the FIFO
 CONFIG="$TMPDIR/config.json"
 LOG="$TMPDIR/flowsentinel.log"
 ALERTS="$TMPDIR/alerts.jsonl"
 # Use a high random port so concurrent test runs don't collide.
 PORT=$((19090 + RANDOM % 1000))
 
-# Big slow pcap so the daemon is still alive while we curl it.
-# 20s of packets at 1ms stride = 20000 packets, but the daemon reads
-# them as fast as the file allows; in offline mode that's nearly
-# instant. We instead inject a stride that paces the daemon.
-"$MAKE_PCAP" "$PCAP" 5000 10000   # 5000 packets at 10ms stride = 50s of data
+# Keep the daemon alive long enough to curl its control API. In offline
+# mode the capture loop returns at pcap EOF and the daemon shuts down --
+# and pcap replay is NOT time-paced, so a plain file is consumed in
+# microseconds, leaving nothing to connect to. Instead we feed the pcap
+# through a FIFO and hold the write end open: the daemon blocks waiting
+# for more packets, so the REST server stays up until cleanup kills it.
+"$MAKE_PCAP" "$PCAP_DATA" 200 1000
+mkfifo "$PCAP"
+( cat "$PCAP_DATA"; exec sleep 60 ) > "$PCAP" &
+FEED_PID=$!
 
 cat > "$CONFIG" <<EOF
 {
