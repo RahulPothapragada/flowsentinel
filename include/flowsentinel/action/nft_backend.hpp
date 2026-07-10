@@ -43,6 +43,13 @@ class NftBackend {
     virtual bool add_element(const std::string& table, const std::string& set_name,
                              core::IpV4Addr ip, std::uint32_t timeout_seconds) = 0;
 
+    // Remove an element from the set (manual unban via the control API).
+    // Idempotent: removing an address that is not present is treated as
+    // success. Cold-path (operator-driven), not the flood hot path.
+    // Returns true on success, false on backend failure.
+    virtual bool remove_element(const std::string& table, const std::string& set_name,
+                                core::IpV4Addr ip) = 0;
+
     // Human-readable identifier for log lines.
     virtual const char* name() const noexcept = 0;
 };

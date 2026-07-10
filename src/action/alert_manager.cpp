@@ -11,6 +11,7 @@
 #include <cstring>
 #include <ctime>
 
+#include "flowsentinel/action/webhook_notifier.hpp"
 #include "flowsentinel/core/log.hpp"
 #include "flowsentinel/enrich/geoip_enricher.hpp"
 
@@ -139,14 +140,14 @@ void AlertManager::emit(const char* detector_name, const char* display_label, co
                   src, dst, alert.observed_rate_pps, alert.threshold_pps, action);
     }
 
-    if (!active_) {
+    if (!active_ && webhook_notifier_ == nullptr) {
         return;
     }
 
-    // JSON line for SIEM ingest. Fixed-size stack buffer; snprintf
-    // truncates safely if anything overruns. Country/ASN fields are
-    // included unconditionally (empty string when unknown) so the
-    // JSONL schema stays stable across alerts.
+    // JSON line for SIEM ingest and webhook delivery. Fixed-size stack
+    // buffer; snprintf truncates safely if anything overruns. Country/ASN
+    // fields are included unconditionally (empty string when unknown) so
+    // the JSONL schema stays stable across alerts.
     char line[640];
     std::snprintf(line, sizeof(line),
                   "{\"timestamp\":\"%s\",\"detector\":\"%s\",\"detector_protocol\":\"%s\","
@@ -157,12 +158,22 @@ void AlertManager::emit(const char* detector_name, const char* display_label, co
                   alert.observed_rate_pps, alert.threshold_pps, action, geo.country_iso, geo.asn,
                   geo.asn_org);
 
-    try {
-        jsonl_logger_->info(line);
-    } catch (...) {
-        // Sink failure must not propagate out of the hot path; the
-        // emitted_count diverging from a downstream tail-shipping
-        // counter is the operator's signal.
+    if (active_) {
+        try {
+            jsonl_logger_->info(line);
+        } catch (...) {
+            // Sink failure must not propagate out of the hot path; the
+            // emitted_count diverging from a downstream tail-shipping
+            // counter is the operator's signal.
+        }
+    }
+    if (webhook_notifier_ != nullptr) {
+        try {
+            webhook_notifier_->enqueue(std::string(line));
+        } catch (...) {
+            // String construction under memory pressure must not escape
+            // the noexcept hot path; the drop is the notifier's concern.
+        }
     }
 }
 

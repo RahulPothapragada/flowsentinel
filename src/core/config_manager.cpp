@@ -135,7 +135,8 @@ MitigationConfig parse_mitigation(const json& j) {
     require_object(j, "mitigation");
     reject_unknown_keys(j,
                         {"nft_table", "nft_set", "block_duration_seconds", "whitelist", "enforce",
-                         "backend", "xdp_object_path"},
+                         "backend", "xdp_object_path", "state_file", "http_endpoint",
+                         "whitelist_dns", "whitelist_dns_refresh_seconds"},
                         "mitigation");
     MitigationConfig m;
     m.nft_table = j.value("nft_table", m.nft_table);
@@ -144,13 +145,26 @@ MitigationConfig parse_mitigation(const json& j) {
     m.whitelist = j.value("whitelist", std::vector<std::string>{});
     m.enforce = j.value("enforce", m.enforce);
     m.backend = j.value("backend", m.backend);
-    if (m.backend != "shell" && m.backend != "netlink" && m.backend != "xdp") {
-        throw ConfigError("'mitigation.backend' must be 'shell', 'netlink', or 'xdp' (got '" +
-                          m.backend + "')");
+    if (m.backend != "shell" && m.backend != "netlink" && m.backend != "xdp" &&
+        m.backend != "http") {
+        throw ConfigError(
+            "'mitigation.backend' must be 'shell', 'netlink', 'xdp', or 'http' (got '" + m.backend +
+            "')");
     }
     m.xdp_object_path = j.value("xdp_object_path", m.xdp_object_path);
     if (m.backend == "xdp" && m.xdp_object_path.empty()) {
         throw ConfigError("'mitigation.xdp_object_path' must be set when backend='xdp'");
+    }
+    m.state_file = j.value("state_file", m.state_file);
+    m.http_endpoint = j.value("http_endpoint", m.http_endpoint);
+    if (m.backend == "http" && m.http_endpoint.empty()) {
+        throw ConfigError("'mitigation.http_endpoint' must be set when backend='http'");
+    }
+    m.whitelist_dns = j.value("whitelist_dns", std::vector<std::string>{});
+    m.whitelist_dns_refresh_seconds =
+        j.value("whitelist_dns_refresh_seconds", m.whitelist_dns_refresh_seconds);
+    if (!m.whitelist_dns.empty()) {
+        check_positive(m.whitelist_dns_refresh_seconds, "mitigation.whitelist_dns_refresh_seconds");
     }
     check_positive(m.block_duration_seconds, "mitigation.block_duration_seconds");
     return m;
@@ -158,10 +172,45 @@ MitigationConfig parse_mitigation(const json& j) {
 
 AlertingConfig parse_alerting(const json& j) {
     require_object(j, "alerting");
-    reject_unknown_keys(j, {"json_output", "syslog_facility"}, "alerting");
+    reject_unknown_keys(j, {"json_output", "syslog_facility", "webhooks"}, "alerting");
     AlertingConfig a;
     a.json_output = j.value("json_output", a.json_output);
     a.syslog_facility = j.value("syslog_facility", a.syslog_facility);
+    if (j.contains("webhooks")) {
+        const json& w = j.at("webhooks");
+        require_object(w, "alerting.webhooks");
+        reject_unknown_keys(w, {"enabled", "max_queue", "endpoints"}, "alerting.webhooks");
+        a.webhooks.enabled = w.value("enabled", a.webhooks.enabled);
+        a.webhooks.max_queue = w.value("max_queue", a.webhooks.max_queue);
+        if (w.contains("endpoints")) {
+            const json& eps = w.at("endpoints");
+            if (!eps.is_array()) {
+                throw ConfigError("'alerting.webhooks.endpoints' must be an array");
+            }
+            for (const json& e : eps) {
+                require_object(e, "alerting.webhooks.endpoints[]");
+                reject_unknown_keys(e, {"url", "format"}, "alerting.webhooks.endpoints[]");
+                WebhookEndpoint ep;
+                ep.url = e.value("url", std::string());
+                ep.format = e.value("format", std::string("generic"));
+                if (ep.url.empty()) {
+                    throw ConfigError("'alerting.webhooks.endpoints[].url' must be non-empty");
+                }
+                if (ep.format != "generic" && ep.format != "slack") {
+                    throw ConfigError(
+                        "'alerting.webhooks.endpoints[].format' must be 'generic' or 'slack'");
+                }
+                a.webhooks.endpoints.push_back(ep);
+            }
+        }
+        if (a.webhooks.enabled) {
+            if (a.webhooks.endpoints.empty()) {
+                throw ConfigError(
+                    "'alerting.webhooks.enabled' is true but no endpoints configured");
+            }
+            check_positive(a.webhooks.max_queue, "alerting.webhooks.max_queue");
+        }
+    }
     return a;
 }
 
@@ -250,6 +299,22 @@ ForensicsConfig parse_forensics(const json& j) {
     return f;
 }
 
+ThreatIntelConfig parse_threat_intel(const json& j) {
+    require_object(j, "threat_intel");
+    reject_unknown_keys(j, {"enabled", "refresh_seconds", "sources"}, "threat_intel");
+    ThreatIntelConfig t;
+    t.enabled = j.value("enabled", t.enabled);
+    t.refresh_seconds = j.value("refresh_seconds", t.refresh_seconds);
+    t.sources = j.value("sources", std::vector<std::string>{});
+    if (t.enabled) {
+        if (t.sources.empty()) {
+            throw ConfigError("'threat_intel.enabled' is true but no 'sources' configured");
+        }
+        check_positive(t.refresh_seconds, "threat_intel.refresh_seconds");
+    }
+    return t;
+}
+
 }  // namespace
 
 Config load_config(const std::string& path) {
@@ -266,10 +331,14 @@ Config load_config(const std::string& path) {
     }
 
     require_object(root, "<root>");
-    reject_unknown_keys(root,
-                        {"capture", "logging", "detection", "mitigation", "alerting", "health",
-                         "prometheus", "forensics", "enrichment", "control"},
-                        "<root>");
+    // "$schema" is accepted and ignored: it lets operators point their
+    // editor at config/schema.json for autocomplete/validation (DD-035)
+    // without the daemon rejecting the config as having an unknown key.
+    reject_unknown_keys(
+        root,
+        {"$schema", "capture", "logging", "detection", "mitigation", "alerting", "health",
+         "prometheus", "forensics", "enrichment", "control", "threat_intel"},
+        "<root>");
 
     Config cfg;
     try {
@@ -292,6 +361,9 @@ Config load_config(const std::string& path) {
         }
         if (root.contains("control")) {
             cfg.control = parse_control(root.at("control"));
+        }
+        if (root.contains("threat_intel")) {
+            cfg.threat_intel = parse_threat_intel(root.at("threat_intel"));
         }
     } catch (const json::out_of_range& e) {
         throw ConfigError(std::string("missing required key: ") + e.what());

@@ -77,8 +77,10 @@ bool NetlinkNftBackend::bootstrap(const std::string& table, const std::string& s
     return bootstrap_helper().bootstrap(table, set_name);
 }
 
-bool NetlinkNftBackend::add_element(const std::string& table, const std::string& set_name,
-                                    core::IpV4Addr ip, std::uint32_t timeout_seconds) {
+bool NetlinkNftBackend::send_set_elem(std::uint16_t msg_type, std::uint16_t extra_flags,
+                                      const std::string& table, const std::string& set_name,
+                                      core::IpV4Addr ip, std::uint64_t timeout_ms, bool set_timeout,
+                                      int tolerated_errno) {
     std::lock_guard<std::mutex> lk(socket_mutex_);
     if (!ensure_socket()) {
         return false;
@@ -92,8 +94,9 @@ bool NetlinkNftBackend::add_element(const std::string& table, const std::string&
     }
     const std::uint32_t ip_be = ::htonl(ip);
     ::nftnl_set_elem_set(elem, NFTNL_SET_ELEM_KEY, &ip_be, sizeof(ip_be));
-    const std::uint64_t timeout_ms = static_cast<std::uint64_t>(timeout_seconds) * 1000ULL;
-    ::nftnl_set_elem_set_u64(elem, NFTNL_SET_ELEM_TIMEOUT, timeout_ms);
+    if (set_timeout) {
+        ::nftnl_set_elem_set_u64(elem, NFTNL_SET_ELEM_TIMEOUT, timeout_ms);
+    }
 
     // 2. Build the set wrapper containing the element.
     struct nftnl_set* s = ::nftnl_set_alloc();
@@ -127,8 +130,8 @@ bool NetlinkNftBackend::add_element(const std::string& table, const std::string&
 
     const std::uint32_t seq_msg = seq_.fetch_add(1, std::memory_order_relaxed);
     struct nlmsghdr* nlh = ::nftnl_nlmsg_build_hdr(
-        static_cast<char*>(::mnl_nlmsg_batch_current(batch)), NFT_MSG_NEWSETELEM, NFPROTO_IPV4,
-        NLM_F_CREATE | NLM_F_ACK, seq_msg);
+        static_cast<char*>(::mnl_nlmsg_batch_current(batch)), msg_type, NFPROTO_IPV4,
+        static_cast<std::uint16_t>(NLM_F_ACK | extra_flags), seq_msg);
     ::nftnl_set_elems_nlmsg_build_payload(nlh, s);
     ::mnl_nlmsg_batch_next(batch);
 
@@ -169,11 +172,13 @@ bool NetlinkNftBackend::add_element(const std::string& table, const std::string&
         const int ret = ::mnl_cb_run(recv_buf, static_cast<size_t>(got), seq_begin,
                                      ::mnl_socket_get_portid(nl_), nullptr, nullptr);
         if (ret == -1) {
-            if (errno == EEXIST) {
-                // Element already present — timeout was refreshed.
+            if (errno == tolerated_errno) {
+                // add: element already present (timeout refreshed);
+                // remove: element already gone. Both count as success.
                 continue;
             }
-            log::error("netlink_nft_backend: kernel rejected NEWSETELEM: {}", std::strerror(errno));
+            log::error("netlink_nft_backend: kernel rejected set-elem op: {}",
+                       std::strerror(errno));
             ok = false;
             break;
         }
@@ -182,6 +187,19 @@ bool NetlinkNftBackend::add_element(const std::string& table, const std::string&
         }
     }
     return ok;
+}
+
+bool NetlinkNftBackend::add_element(const std::string& table, const std::string& set_name,
+                                    core::IpV4Addr ip, std::uint32_t timeout_seconds) {
+    const std::uint64_t timeout_ms = static_cast<std::uint64_t>(timeout_seconds) * 1000ULL;
+    return send_set_elem(NFT_MSG_NEWSETELEM, NLM_F_CREATE, table, set_name, ip, timeout_ms,
+                         /*set_timeout=*/true, EEXIST);
+}
+
+bool NetlinkNftBackend::remove_element(const std::string& table, const std::string& set_name,
+                                       core::IpV4Addr ip) {
+    return send_set_elem(NFT_MSG_DELSETELEM, 0, table, set_name, ip, /*timeout_ms=*/0,
+                         /*set_timeout=*/false, ENOENT);
 }
 
 }  // namespace action

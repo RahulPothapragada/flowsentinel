@@ -91,9 +91,15 @@ add_library(flowsentinel_core STATIC
     src/health/health_endpoint.cpp
     src/action/alert_manager.cpp
     src/action/nftables_controller.cpp
+    src/action/ban_registry.cpp
+    src/action/dns_whitelist_resolver.cpp
+    src/action/webhook_notifier.cpp
+    src/util/http_client.cpp
+    src/intel/threat_intel_loader.cpp
     src/action/shell_nft_backend.cpp
     src/action/netlink_nft_backend.cpp
     src/action/xdp_nft_backend.cpp
+    src/action/http_nft_backend.cpp
     src/detection/traffic_anomaly.cpp
     src/engine/threshold_manager.cpp
     src/observability/prometheus_exporter.cpp

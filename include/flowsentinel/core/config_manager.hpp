@@ -73,11 +73,43 @@ struct MitigationConfig {
     std::string backend = "netlink";
     // Path to the compiled BPF object; required when backend == "xdp".
     std::string xdp_object_path;
+    // Optional durable ban store. When set, active bans are written here
+    // (atomic JSON) and re-applied on startup so they survive a daemon
+    // restart or a flushed ruleset. Empty (default) = no persistence.
+    // See DD-037.
+    std::string state_file;
+    // http:// endpoint that receives ban/unban POSTs; required when
+    // backend == "http" (the reference cloud/edge backend, DD-041).
+    std::string http_endpoint;
+    // Opt-in DNS-based whitelisting: hostnames resolved periodically to
+    // A records that are added to the (fail-open) whitelist. A security
+    // footgun — DNS is untrusted — so it is off unless names are listed.
+    // See DD-042.
+    std::vector<std::string> whitelist_dns;
+    int whitelist_dns_refresh_seconds = 300;
+};
+
+// One webhook delivery target. `url` is an http:// endpoint (HTTPS is
+// not supported directly — front it with a TLS-terminating relay or a
+// forward proxy; see DD-039). `format` selects the POST body shape:
+// "generic" posts the raw alert JSON; "slack" wraps it as {"text": ...}
+// which Slack / Discord / Teams-compatible intakes accept.
+struct WebhookEndpoint {
+    std::string url;
+    std::string format = "generic";
+};
+
+// alerting.webhooks — fan alerts out to HTTP endpoints asynchronously.
+struct WebhookConfig {
+    bool enabled = false;
+    int max_queue = 256;
+    std::vector<WebhookEndpoint> endpoints;
 };
 
 struct AlertingConfig {
     std::string json_output = "logs/alerts.jsonl";
     std::string syslog_facility = "local0";
+    WebhookConfig webhooks;
 };
 
 struct HealthConfig {
@@ -137,6 +169,18 @@ struct ForensicsConfig {
     int max_queue = 32;
 };
 
+// Proactive blocklist ingestion. Each source is a local file path or an
+// http:// URL whose body is a newline-separated list of IPv4 addresses
+// (# / ; comments and blank lines ignored). Loaded at startup and every
+// refresh_seconds; each address is pushed through the mitigation
+// pipeline. CIDR entries are counted and skipped (the nft set holds host
+// addresses). See DD-040.
+struct ThreatIntelConfig {
+    bool enabled = false;
+    int refresh_seconds = 3600;
+    std::vector<std::string> sources;
+};
+
 struct Config {
     CaptureConfig capture;
     LoggingConfig logging;
@@ -148,6 +192,7 @@ struct Config {
     ForensicsConfig forensics;
     EnrichmentConfig enrichment;
     ControlConfig control;
+    ThreatIntelConfig threat_intel;
 };
 
 class ConfigError : public std::runtime_error {

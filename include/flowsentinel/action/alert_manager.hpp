@@ -19,6 +19,8 @@ class GeoIpEnricher;
 }
 namespace action {
 
+class WebhookNotifier;
+
 class AlertError : public std::runtime_error {
   public:
     using std::runtime_error::runtime_error;
@@ -78,6 +80,13 @@ class AlertManager {
         enricher_ = enricher;
     }
 
+    // Inject an optional webhook notifier. When set, every emit() forwards
+    // the alert JSON to it for asynchronous HTTP delivery (DD-039).
+    // Non-owning; caller keeps it alive for this AlertManager's lifetime.
+    void set_webhook_notifier(WebhookNotifier* notifier) noexcept {
+        webhook_notifier_ = notifier;
+    }
+
     // Drain the dedicated JSON-lines logger. Idempotent.
     void shutdown() noexcept;
 
@@ -95,6 +104,7 @@ class AlertManager {
     std::atomic<std::uint64_t> emitted_{0};
     bool active_ = false;
     const enrich::GeoIpEnricher* enricher_ = nullptr;
+    WebhookNotifier* webhook_notifier_ = nullptr;
 };
 
 }  // namespace action

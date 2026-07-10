@@ -37,6 +37,8 @@ class ShellNftBackend : public NftBackend {
     bool bootstrap(const std::string& table, const std::string& set_name) override;
     bool add_element(const std::string& table, const std::string& set_name, core::IpV4Addr ip,
                      std::uint32_t timeout_seconds) override;
+    bool remove_element(const std::string& table, const std::string& set_name,
+                        core::IpV4Addr ip) override;
     const char* name() const noexcept override {
         return "shell";
     }

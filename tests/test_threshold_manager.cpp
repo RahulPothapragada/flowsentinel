@@ -134,6 +134,10 @@ class ThresholdManagerTest : public ::testing::Test {
                              std::uint32_t) override {
                 return true;
             }
+            bool remove_element(const std::string&, const std::string&,
+                                flowsentinel::core::IpV4Addr) override {
+                return true;
+            }
             const char* name() const noexcept override {
                 return "ok";
             }

@@ -112,6 +112,46 @@ target_link_libraries(test_nftables_controller
 )
 gtest_discover_tests(test_nftables_controller)
 
+add_executable(test_ban_registry test_ban_registry.cpp)
+target_link_libraries(test_ban_registry
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_ban_registry)
+
+add_executable(test_webhook_notifier test_webhook_notifier.cpp)
+target_link_libraries(test_webhook_notifier
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_webhook_notifier)
+
+add_executable(test_threat_intel_loader test_threat_intel_loader.cpp)
+target_link_libraries(test_threat_intel_loader
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_threat_intel_loader)
+
+add_executable(test_http_nft_backend test_http_nft_backend.cpp)
+target_link_libraries(test_http_nft_backend
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_http_nft_backend)
+
+add_executable(test_dns_whitelist_resolver test_dns_whitelist_resolver.cpp)
+target_link_libraries(test_dns_whitelist_resolver
+    PRIVATE
+        flowsentinel_core
+        GTest::gtest_main
+)
+gtest_discover_tests(test_dns_whitelist_resolver)
+
 add_executable(test_traffic_anomaly test_traffic_anomaly.cpp)
 target_link_libraries(test_traffic_anomaly
     PRIVATE

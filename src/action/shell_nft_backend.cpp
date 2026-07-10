@@ -64,5 +64,19 @@ bool ShellNftBackend::add_element(const std::string& table, const std::string& s
     }
 }
 
+bool ShellNftBackend::remove_element(const std::string& table, const std::string& set_name,
+                                     core::IpV4Addr ip) {
+    char ip_buf[16];
+    format_ipv4(ip, ip_buf, sizeof(ip_buf));
+    char script[160];
+    std::snprintf(script, sizeof(script), "delete element ip %s %s { %s }\n", table.c_str(),
+                  set_name.c_str(), ip_buf);
+    try {
+        return runner_(script);
+    } catch (...) {
+        return false;
+    }
+}
+
 }  // namespace action
 }  // namespace flowsentinel
