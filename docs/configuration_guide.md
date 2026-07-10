@@ -4,6 +4,18 @@ FlowSentinel reads its runtime configuration from a JSON file. See `config/flows
 
 > Status: This guide is filled in incrementally as each module lands. Sections marked _(planned)_ describe intended keys before the consuming module exists.
 
+## Editor support (autocomplete + validation)
+
+`config/schema.json` is a JSON Schema (draft-07) for the config. The example
+template opts in with a top-level `"$schema": "./schema.json"`, which the daemon
+accepts and ignores. Editors that understand `$schema` (VS Code out of the box)
+then give you autocomplete, enum/range checking, and inline errors — e.g. a
+mistyped key, `logging.level: "verbose"`, an enabled detector with
+`threshold_pps: 0`, or a whitelist entry like `10.0.0.0/33` are all flagged
+before you run the daemon. The schema mirrors the loader's own validation, so a
+config that is green in the editor loads in the daemon. Keep `schema.json` next
+to your config, or map it in your editor's `json.schemas` settings. See DD-035.
+
 ## Top-Level Sections
 
 | Section | Purpose | Status |
@@ -56,7 +68,18 @@ Each detector has its own subsection with a uniform `{ threshold_pps, window_sec
 | `nft_table` | string | `"flowsentinel"` | nftables table name. |
 | `nft_set` | string | `"blacklist_v4"` | Set name for blocked IPv4 addresses. |
 | `block_duration_seconds` | int | 300 | Set-element timeout. |
-| `whitelist` | string[] | `[]` | IPs that are never blocked. |
+| `state_file` | string | `""` | Optional durable ban store. When set, active bans are persisted (atomic JSON) and re-applied on startup so they survive a restart or a flushed ruleset. Empty = no persistence. See DD-037. |
+| `whitelist` | string[] | `[]` | Sources that are never blocked. Each entry is an exact IPv4 host (`203.0.113.5`) or a CIDR block (`10.0.0.0/8`, `192.168.1.0/24`). |
+
+Whitelist entries are **fail-open**: a matching source is never blocked, in dry-run
+or enforce mode. A CIDR block therefore exempts the whole range — `0.0.0.0/0`
+disables blocking entirely, so scope prefixes deliberately. A malformed entry
+(bad IP, prefix outside 0–32, e.g. `10.0.0.0/33`) is rejected at load and at
+SIGHUP reload; a rejected reload keeps the previous whitelist intact rather than
+applying a partial one. Hostnames do **not** go in this list — they go in the
+separate opt-in `whitelist_dns` (resolved periodically, DD-042), because DNS is
+untrusted and a spoofed answer would whitelist an attacker; use it only for
+trusted internal names.
 
 ## `alerting` _(planned)_
 
