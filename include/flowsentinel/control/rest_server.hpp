@@ -96,6 +96,8 @@ class RestServer {
     std::string handle_status() const;
     std::string handle_reload(int& out_status);
     std::string handle_blacklist_post(const std::string& body, int& out_status);
+    std::string handle_blacklist_get() const;
+    std::string handle_unblacklist_post(const std::string& body, int& out_status);
 
     std::string bind_address_;
     int port_;

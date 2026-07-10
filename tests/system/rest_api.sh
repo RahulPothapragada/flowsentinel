@@ -129,6 +129,22 @@ if ! echo "$GOOD" | grep -q '"outcome"'; then
     exit 1
 fi
 
+# GET /v1/blacklist — must return a JSON object with a bans array
+BLIST=$(curl -s "http://127.0.0.1:$PORT/v1/blacklist")
+if ! echo "$BLIST" | grep -q '"bans"'; then
+    echo "FAIL: /v1/blacklist missing bans array: $BLIST" >&2
+    exit 1
+fi
+
+# POST /v1/unblacklist — good body must echo a removed flag
+UNBAN=$(curl -s -X POST -H 'Content-Type: application/json' \
+             -d '{"ip":"198.51.100.42"}' \
+             "http://127.0.0.1:$PORT/v1/unblacklist")
+if ! echo "$UNBAN" | grep -q '"removed"'; then
+    echo "FAIL: /v1/unblacklist missing removed: $UNBAN" >&2
+    exit 1
+fi
+
 # Unknown route → 404
 NOT_FOUND=$(curl -s -o /dev/null -w '%{http_code}' \
                   "http://127.0.0.1:$PORT/v1/nope")
@@ -137,4 +153,4 @@ if [[ "$NOT_FOUND" != "404" ]]; then
     exit 1
 fi
 
-echo "OK: REST control API responded correctly on /health /status /blacklist /404"
+echo "OK: REST control API responded correctly on /health /status /blacklist(GET,POST) /unblacklist /404"

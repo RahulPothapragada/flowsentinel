@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <utility>
@@ -120,6 +121,17 @@ bool parse_ipv4_host_order(const std::string& s, core::IpV4Addr& out) {
     }
     out = ::ntohl(addr.s_addr);
     return true;
+}
+
+// host-order IPv4 -> dotted string. Empty on failure.
+std::string format_ipv4_host_order(core::IpV4Addr host_order) {
+    in_addr addr{};
+    addr.s_addr = ::htonl(host_order);
+    char buf[INET_ADDRSTRLEN];
+    if (::inet_ntop(AF_INET, &addr, buf, sizeof(buf)) == nullptr) {
+        return std::string();
+    }
+    return std::string(buf);
 }
 
 }  // namespace
@@ -255,6 +267,53 @@ std::string RestServer::handle_blacklist_post(const std::string& body, int& out_
     return resp.dump();
 }
 
+std::string RestServer::handle_blacklist_get() const {
+    json arr = json::array();
+    if (controller_ != nullptr) {
+        const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
+        const auto bans = controller_->list_bans();
+        for (const action::BanEntry& e : bans) {
+            json o;
+            o["ip"] = format_ipv4_host_order(e.ip);
+            o["expiry_epoch"] = e.expiry_epoch;
+            o["expires_in_seconds"] = e.expiry_epoch - now;
+            arr.push_back(o);
+        }
+    }
+    json resp;
+    resp["bans"] = arr;
+    return resp.dump();
+}
+
+std::string RestServer::handle_unblacklist_post(const std::string& body, int& out_status) {
+    if (controller_ == nullptr) {
+        out_status = 503;
+        return "{\"error\":\"controller not wired\"}";
+    }
+    json req;
+    try {
+        req = json::parse(body);
+    } catch (const json::parse_error& e) {
+        out_status = 400;
+        return std::string("{\"error\":\"invalid JSON: ") + e.what() + "\"}";
+    }
+    if (!req.is_object() || !req.contains("ip") || !req["ip"].is_string()) {
+        out_status = 400;
+        return "{\"error\":\"missing required field 'ip' (string)\"}";
+    }
+    core::IpV4Addr ip = 0;
+    if (!parse_ipv4_host_order(req["ip"].get<std::string>(), ip)) {
+        out_status = 400;
+        return "{\"error\":\"'ip' is not a valid IPv4 address\"}";
+    }
+    const bool removed = controller_->try_unblock(ip);
+    out_status = 200;
+    json resp;
+    resp["ip"] = req["ip"];
+    resp["removed"] = removed;
+    return resp.dump();
+}
+
 std::string RestServer::dispatch(const std::string& method, const std::string& path,
                                  const std::string& body, int& out_status) {
     request_count_.fetch_add(1, std::memory_order_relaxed);
@@ -271,6 +330,12 @@ std::string RestServer::dispatch(const std::string& method, const std::string& p
     }
     if (method == "POST" && path == "/v1/blacklist") {
         return handle_blacklist_post(body, out_status);
+    }
+    if (method == "GET" && path == "/v1/blacklist") {
+        return handle_blacklist_get();
+    }
+    if (method == "POST" && path == "/v1/unblacklist") {
+        return handle_unblacklist_post(body, out_status);
     }
     out_status = 404;
     return "{\"error\":\"no such route\"}";

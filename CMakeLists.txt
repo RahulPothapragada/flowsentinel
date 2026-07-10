@@ -130,6 +130,12 @@ target_link_libraries(flowsentinel
         spdlog::spdlog
 )
 
+# fsctl — lightweight CLI client for the REST control API (DD-036).
+# Standalone: raw POSIX sockets + nlohmann/json, no link against
+# flowsentinel_core (nothing from the daemon core is needed to speak HTTP).
+add_executable(fsctl src/fsctl/fsctl.cpp)
+target_link_libraries(fsctl PRIVATE nlohmann_json::nlohmann_json)
+
 option(FLOWSENTINEL_BUILD_FUZZERS "Build libFuzzer harnesses (requires clang)" OFF)
 
 enable_testing()

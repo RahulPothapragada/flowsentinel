@@ -329,3 +329,11 @@ add_test(
             $<TARGET_FILE:flowsentinel>
             $<TARGET_FILE:make_test_pcap>
 )
+
+add_test(
+    NAME SystemFsctl
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/system/fsctl.sh
+            $<TARGET_FILE:flowsentinel>
+            $<TARGET_FILE:make_test_pcap>
+            $<TARGET_FILE:fsctl>
+)
