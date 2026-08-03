@@ -111,6 +111,85 @@ TEST_F(ConfigFile, LoadsValidConfig) {
     EXPECT_EQ(cfg.alerting.syslog_facility, "local0");
 }
 
+TEST_F(ConfigFile, AcceptsAndIgnoresSchemaKey) {
+    // A "$schema" key (editor autocomplete pointer, DD-035) must load
+    // cleanly rather than trip the unknown-top-level-key check.
+    write(R"({
+        "$schema":   "./schema.json",
+        "capture":   {"interface": "eth0"},
+        "logging":   {},
+        "detection": {"icmp_flood":{"enabled":false},"syn_flood":{"enabled":false},
+                      "udp_flood":{"enabled":false},"sctp_flood":{"enabled":false},
+                      "traffic_anomaly":{"enabled":false}},
+        "mitigation": {},
+        "alerting":   {}
+    })");
+    Config cfg = load_config(path);
+    EXPECT_EQ(cfg.capture.interface, "eth0");
+}
+
+TEST_F(ConfigFile, AcceptsWebhooksAndThreatIntel) {
+    write(R"({
+        "capture":   {"interface": "eth0"},
+        "logging":   {},
+        "detection": {"icmp_flood":{"enabled":false},"syn_flood":{"enabled":false},
+                      "udp_flood":{"enabled":false},"sctp_flood":{"enabled":false},
+                      "traffic_anomaly":{"enabled":false}},
+        "mitigation": {},
+        "alerting":   {"webhooks": {"enabled": true,
+                        "endpoints": [{"url":"http://127.0.0.1:9/x","format":"slack"}]}},
+        "threat_intel": {"enabled": true, "sources": ["/tmp/x.txt"]}
+    })");
+    Config cfg = load_config(path);
+    ASSERT_EQ(cfg.alerting.webhooks.endpoints.size(), 1u);
+    EXPECT_TRUE(cfg.alerting.webhooks.enabled);
+    EXPECT_EQ(cfg.alerting.webhooks.endpoints[0].format, "slack");
+    ASSERT_EQ(cfg.threat_intel.sources.size(), 1u);
+    EXPECT_TRUE(cfg.threat_intel.enabled);
+}
+
+TEST_F(ConfigFile, RejectsBadWebhookFormat) {
+    write(R"({
+        "capture":   {"interface": "eth0"},
+        "logging":   {},
+        "detection": {"icmp_flood":{"enabled":false},"syn_flood":{"enabled":false},
+                      "udp_flood":{"enabled":false},"sctp_flood":{"enabled":false},
+                      "traffic_anomaly":{"enabled":false}},
+        "mitigation": {},
+        "alerting":   {"webhooks": {"enabled": true,
+                        "endpoints": [{"url":"http://x/y","format":"email"}]}}
+    })");
+    EXPECT_THROW(load_config(path), ConfigError);
+}
+
+TEST_F(ConfigFile, RejectsHttpBackendWithoutEndpoint) {
+    write(R"({
+        "capture":   {"interface": "eth0"},
+        "logging":   {},
+        "detection": {"icmp_flood":{"enabled":false},"syn_flood":{"enabled":false},
+                      "udp_flood":{"enabled":false},"sctp_flood":{"enabled":false},
+                      "traffic_anomaly":{"enabled":false}},
+        "mitigation": {"backend": "http"},
+        "alerting":   {}
+    })");
+    EXPECT_THROW(load_config(path), ConfigError);
+}
+
+TEST_F(ConfigFile, AcceptsHttpBackendWithEndpoint) {
+    write(R"({
+        "capture":   {"interface": "eth0"},
+        "logging":   {},
+        "detection": {"icmp_flood":{"enabled":false},"syn_flood":{"enabled":false},
+                      "udp_flood":{"enabled":false},"sctp_flood":{"enabled":false},
+                      "traffic_anomaly":{"enabled":false}},
+        "mitigation": {"backend": "http", "http_endpoint": "http://relay:8080/x"},
+        "alerting":   {}
+    })");
+    Config cfg = load_config(path);
+    EXPECT_EQ(cfg.mitigation.backend, "http");
+    EXPECT_EQ(cfg.mitigation.http_endpoint, "http://relay:8080/x");
+}
+
 TEST_F(ConfigFile, RejectsMissingRequiredKey) {
     write(R"({
         "logging":   {"level": "info"},

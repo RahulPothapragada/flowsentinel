@@ -28,10 +28,16 @@ class AlwaysOkBackend : public flowsentinel::action::NftBackend {
         ++adds;
         return true;
     }
+    bool remove_element(const std::string&, const std::string&,
+                        flowsentinel::core::IpV4Addr) override {
+        ++removes;
+        return true;
+    }
     const char* name() const noexcept override {
         return "ok";
     }
     int adds = 0;
+    int removes = 0;
 };
 
 class RestServerTest : public ::testing::Test {

@@ -52,12 +52,23 @@ class NetlinkNftBackend : public NftBackend {
     bool bootstrap(const std::string& table, const std::string& set_name) override;
     bool add_element(const std::string& table, const std::string& set_name, core::IpV4Addr ip,
                      std::uint32_t timeout_seconds) override;
+    bool remove_element(const std::string& table, const std::string& set_name,
+                        core::IpV4Addr ip) override;
     const char* name() const noexcept override {
         return "netlink";
     }
 
   private:
     bool ensure_socket() noexcept;
+
+    // Shared batch machinery for both add (NFT_MSG_NEWSETELEM) and remove
+    // (NFT_MSG_DELSETELEM). When set_timeout is true the element carries a
+    // per-element timeout (add only). `tolerated_errno` is the kernel
+    // error treated as success — EEXIST on add (refresh), ENOENT on
+    // remove (already gone).
+    bool send_set_elem(std::uint16_t msg_type, std::uint16_t extra_flags, const std::string& table,
+                       const std::string& set_name, core::IpV4Addr ip, std::uint64_t timeout_ms,
+                       bool set_timeout, int tolerated_errno);
 
     std::mutex socket_mutex_;
     struct mnl_socket* nl_ = nullptr;

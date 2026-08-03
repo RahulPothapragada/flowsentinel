@@ -91,9 +91,15 @@ add_library(flowsentinel_core STATIC
     src/health/health_endpoint.cpp
     src/action/alert_manager.cpp
     src/action/nftables_controller.cpp
+    src/action/ban_registry.cpp
+    src/action/dns_whitelist_resolver.cpp
+    src/action/webhook_notifier.cpp
+    src/util/http_client.cpp
+    src/intel/threat_intel_loader.cpp
     src/action/shell_nft_backend.cpp
     src/action/netlink_nft_backend.cpp
     src/action/xdp_nft_backend.cpp
+    src/action/http_nft_backend.cpp
     src/detection/traffic_anomaly.cpp
     src/engine/threshold_manager.cpp
     src/observability/prometheus_exporter.cpp
@@ -123,6 +129,12 @@ target_link_libraries(flowsentinel
         flowsentinel_core
         spdlog::spdlog
 )
+
+# fsctl — lightweight CLI client for the REST control API (DD-036).
+# Standalone: raw POSIX sockets + nlohmann/json, no link against
+# flowsentinel_core (nothing from the daemon core is needed to speak HTTP).
+add_executable(fsctl src/fsctl/fsctl.cpp)
+target_link_libraries(fsctl PRIVATE nlohmann_json::nlohmann_json)
 
 option(FLOWSENTINEL_BUILD_FUZZERS "Build libFuzzer harnesses (requires clang)" OFF)
 

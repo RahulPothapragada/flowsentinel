@@ -1,0 +1,355 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/RahulPothapragada/flowsentinel/blob/main/config/schema.json",
+  "title": "FlowSentinel configuration",
+  "description": "Schema for flowsentinel.json. Mirrors the daemon's config_manager validation (unknown keys rejected, value ranges, required-when-enabled rules). See DD-035.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["capture", "logging", "detection", "mitigation", "alerting"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Path or URL to this schema, for editor autocomplete/validation. Accepted and ignored by the daemon."
+    },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["interface"],
+      "properties": {
+        "interface": {
+          "type": "string",
+          "minLength": 1,
+          "description": "NIC to capture on in live mode (required, non-empty). Ignored for offline pcap replay."
+        },
+        "snaplen": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 65535,
+          "description": "Bytes captured per packet."
+        },
+        "promiscuous": {"type": "boolean", "default": false},
+        "bpf_filter": {
+          "type": "string",
+          "default": "",
+          "description": "Optional BPF capture filter, e.g. \"ip\"."
+        },
+        "read_timeout_ms": {"type": "integer", "minimum": 1, "default": 100},
+        "worker_threads": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "default": 1,
+          "description": "PACKET_FANOUT capture workers (live mode only; offline replay always uses 1)."
+        },
+        "cpu_affinity": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 0},
+          "default": [],
+          "description": "Per-worker CPU pin; empty = let the kernel schedule."
+        }
+      }
+    },
+    "logging": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["trace", "debug", "info", "warn", "error"],
+          "default": "info"
+        },
+        "file": {"type": "string", "default": "logs/flowsentinel.log"},
+        "syslog": {"type": "boolean", "default": true},
+        "max_file_size_mb": {"type": "integer", "minimum": 1, "default": 50},
+        "max_files": {"type": "integer", "minimum": 1, "default": 10}
+      }
+    },
+    "detection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["icmp_flood", "syn_flood", "udp_flood", "sctp_flood", "traffic_anomaly"],
+      "properties": {
+        "icmp_flood": {"$ref": "#/definitions/flood_detector"},
+        "syn_flood": {"$ref": "#/definitions/flood_detector"},
+        "udp_flood": {"$ref": "#/definitions/flood_detector"},
+        "sctp_flood": {"$ref": "#/definitions/flood_detector"},
+        "traffic_anomaly": {"$ref": "#/definitions/traffic_anomaly"}
+      }
+    },
+    "mitigation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nft_table": {"type": "string", "default": "flowsentinel"},
+        "nft_set": {"type": "string", "default": "blacklist_v4"},
+        "block_duration_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 300,
+          "description": "Kernel-side set-element timeout; bans auto-expire after this many seconds."
+        },
+        "whitelist": {
+          "type": "array",
+          "default": [],
+          "description": "Sources that are never blocked. Each entry is an exact IPv4 host (203.0.113.5) or a CIDR block (10.0.0.0/8). Fail-open: a matching source is never blocked. See DD-034.",
+          "items": {
+            "type": "string",
+            "pattern": "^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(/(3[0-2]|[12]?[0-9]))?$"
+          }
+        },
+        "enforce": {
+          "type": "boolean",
+          "default": false,
+          "description": "false = dry-run (log would-block decisions, never touch nftables). Flip to true only after threshold tuning."
+        },
+        "backend": {
+          "type": "string",
+          "enum": ["netlink", "shell", "xdp", "http"],
+          "default": "netlink",
+          "description": "netlink = libmnl/libnftnl direct to kernel; shell = nft scripts via popen; xdp = drop at the NIC driver (requires xdp_object_path); http = POST ban/unban to an external endpoint (requires http_endpoint)."
+        },
+        "xdp_object_path": {
+          "type": "string",
+          "description": "Path to the compiled BPF object. Required (non-empty) when backend = xdp."
+        },
+        "state_file": {
+          "type": "string",
+          "description": "Optional durable ban store (atomic JSON). When set, active bans are re-applied on startup so they survive a restart. Empty = no persistence. See DD-037."
+        },
+        "http_endpoint": {
+          "type": "string",
+          "description": "http:// endpoint that receives ban/unban POSTs. Required (non-empty) when backend = http. See DD-041."
+        },
+        "whitelist_dns": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Opt-in: hostnames resolved periodically to A records and added to the fail-open whitelist. DNS is untrusted — a security footgun. See DD-042."
+        },
+        "whitelist_dns_refresh_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 300
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"backend": {"const": "xdp"}}, "required": ["backend"]},
+          "then": {
+            "required": ["xdp_object_path"],
+            "properties": {"xdp_object_path": {"minLength": 1}}
+          }
+        },
+        {
+          "if": {"properties": {"backend": {"const": "http"}}, "required": ["backend"]},
+          "then": {
+            "required": ["http_endpoint"],
+            "properties": {"http_endpoint": {"minLength": 1}}
+          }
+        }
+      ]
+    },
+    "alerting": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "json_output": {"type": "string", "default": "logs/alerts.jsonl"},
+        "syslog_facility": {"type": "string", "default": "local0"},
+        "webhooks": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Fan alerts out to HTTP endpoints asynchronously (DD-039). http:// only; front https with a TLS relay/proxy.",
+          "properties": {
+            "enabled": {"type": "boolean", "default": false},
+            "max_queue": {"type": "integer", "minimum": 1, "default": 256},
+            "endpoints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["url"],
+                "properties": {
+                  "url": {"type": "string", "description": "http:// endpoint that receives the POST."},
+                  "format": {
+                    "type": "string",
+                    "enum": ["generic", "slack"],
+                    "default": "generic",
+                    "description": "generic = raw alert JSON; slack = {\"text\": <alert>} (Slack/Discord/Teams-compatible)."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "default": false},
+        "socket_path": {"type": "string", "default": "/tmp/flowsentinel.sock"}
+      },
+      "if": {
+        "properties": {"enabled": {"const": true}},
+        "required": ["enabled"]
+      },
+      "then": {
+        "properties": {"socket_path": {"minLength": 1}}
+      }
+    },
+    "prometheus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "default": false},
+        "bind_address": {
+          "type": "string",
+          "default": "127.0.0.1",
+          "description": "Defaults to localhost so an accidentally-enabled exporter is not exposed to the network."
+        },
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535, "default": 9090}
+      },
+      "if": {
+        "properties": {"enabled": {"const": true}},
+        "required": ["enabled"]
+      },
+      "then": {
+        "properties": {"bind_address": {"minLength": 1}}
+      }
+    },
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "REST control API. Same defensive posture as the Prometheus exporter (DD-033).",
+      "properties": {
+        "enabled": {"type": "boolean", "default": false},
+        "bind_address": {"type": "string", "default": "127.0.0.1"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535, "default": 9091}
+      },
+      "if": {
+        "properties": {"enabled": {"const": true}},
+        "required": ["enabled"]
+      },
+      "then": {
+        "properties": {"bind_address": {"minLength": 1}}
+      }
+    },
+    "forensics": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Rolling pcap-on-alert. Writes the last few thousand packets each worker saw when a detector trips.",
+      "properties": {
+        "enabled": {"type": "boolean", "default": false},
+        "output_dir": {"type": "string", "default": "forensics"},
+        "buffer_bytes_per_worker": {"type": "integer", "minimum": 1, "default": 16777216},
+        "snaplen": {"type": "integer", "minimum": 1, "default": 2048},
+        "max_files": {"type": "integer", "minimum": 1, "default": 100},
+        "max_queue": {"type": "integer", "minimum": 1, "default": 32}
+      },
+      "if": {
+        "properties": {"enabled": {"const": true}},
+        "required": ["enabled"]
+      },
+      "then": {
+        "properties": {"output_dir": {"minLength": 1}}
+      }
+    },
+    "enrichment": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "MaxMind GeoIP2/GeoLite2 alert enrichment (source_country / source_asn). DB files are not bundled.",
+      "properties": {
+        "enabled": {"type": "boolean", "default": false},
+        "country_db_path": {"type": "string", "default": "/usr/share/GeoIP/GeoLite2-Country.mmdb"},
+        "asn_db_path": {"type": "string", "default": "/usr/share/GeoIP/GeoLite2-ASN.mmdb"}
+      }
+    },
+    "threat_intel": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Proactive blocklist ingestion from local files and/or http:// feeds (DD-040). CIDR lines are skipped.",
+      "properties": {
+        "enabled": {"type": "boolean", "default": false},
+        "refresh_seconds": {"type": "integer", "minimum": 1, "default": 3600},
+        "sources": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Local file paths or http:// URLs; each is a newline-separated IPv4 list."
+        }
+      },
+      "if": {
+        "properties": {"enabled": {"const": true}},
+        "required": ["enabled"]
+      },
+      "then": {
+        "required": ["sources"]
+      }
+    }
+  },
+  "definitions": {
+    "flood_detector": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-protocol flood detector. When enabled, threshold_pps and window_seconds must be present and > 0.",
+      "properties": {
+        "enabled": {"type": "boolean", "default": true},
+        "threshold_pps": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Packets/sec from one source that trips the detector. Must be > 0 when enabled."
+        },
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sliding-window length in seconds. Must be > 0 when enabled."
+        }
+      },
+      "if": {
+        "properties": {"enabled": {"const": true}}
+      },
+      "then": {
+        "required": ["threshold_pps", "window_seconds"],
+        "properties": {
+          "threshold_pps": {"minimum": 1},
+          "window_seconds": {"minimum": 1}
+        }
+      }
+    },
+    "traffic_anomaly": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Packet-drop / error / spike / connection-failure monitor. When enabled, all thresholds must be positive.",
+      "properties": {
+        "enabled": {"type": "boolean", "default": true},
+        "packet_drop_threshold": {"type": "integer", "minimum": 0},
+        "packet_error_threshold": {"type": "integer", "minimum": 0},
+        "traffic_spike_multiplier": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Multiple of the rolling mean rate that counts as a spike. Must be > 0 when enabled."
+        },
+        "conn_failure_threshold": {"type": "integer", "minimum": 0},
+        "window_seconds": {"type": "integer", "minimum": 0}
+      },
+      "if": {
+        "properties": {"enabled": {"const": true}}
+      },
+      "then": {
+        "required": [
+          "packet_drop_threshold",
+          "packet_error_threshold",
+          "traffic_spike_multiplier",
+          "conn_failure_threshold",
+          "window_seconds"
+        ],
+        "properties": {
+          "packet_drop_threshold": {"minimum": 1},
+          "packet_error_threshold": {"minimum": 1},
+          "traffic_spike_multiplier": {"exclusiveMinimum": 0},
+          "conn_failure_threshold": {"minimum": 1},
+          "window_seconds": {"minimum": 1}
+        }
+      }
+    }
+  }
+}

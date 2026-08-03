@@ -7,9 +7,12 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include "flowsentinel/action/alert_manager.hpp"
+#include "flowsentinel/action/dns_whitelist_resolver.hpp"
 #include "flowsentinel/action/nftables_controller.hpp"
+#include "flowsentinel/action/webhook_notifier.hpp"
 #include "flowsentinel/capture/capture_pool.hpp"
 #include "flowsentinel/capture/packet_capture.hpp"
 #include "flowsentinel/control/rest_server.hpp"
@@ -27,6 +30,7 @@
 #include "flowsentinel/enrich/geoip_enricher.hpp"
 #include "flowsentinel/forensics/forensics_manager.hpp"
 #include "flowsentinel/health/health_endpoint.hpp"
+#include "flowsentinel/intel/threat_intel_loader.hpp"
 #include "flowsentinel/observability/prometheus_exporter.hpp"
 #include "flowsentinel/xdp/xdp_program.hpp"
 
@@ -392,6 +396,15 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // Optional webhook fan-out: alerts are POSTed asynchronously to the
+    // configured HTTP endpoints on a worker thread (DD-039).
+    std::unique_ptr<flowsentinel::action::WebhookNotifier> webhook_notifier;
+    if (cfg.alerting.webhooks.enabled) {
+        webhook_notifier.reset(new flowsentinel::action::WebhookNotifier(cfg.alerting.webhooks));
+        webhook_notifier->start();
+        alert_manager->set_webhook_notifier(webhook_notifier.get());
+    }
+
     flowsentinel::health::Stats stats;
     std::unique_ptr<flowsentinel::detection::TrafficAnomalyDetector> traffic_anomaly;
     if (cfg.detection.traffic_anomaly.enabled) {
@@ -626,6 +639,47 @@ int main(int argc, char* argv[]) {
     std::signal(SIGTERM, handle_signal);
     std::signal(SIGHUP, handle_sighup);
 
+    // Proactive threat-intel blocklist ingestion: load configured feeds
+    // and re-load on a timer, pushing each address through the mitigation
+    // pipeline (DD-040).
+    std::unique_ptr<flowsentinel::intel::ThreatIntelLoader> threat_intel;
+    if (cfg.threat_intel.enabled && controller) {
+        threat_intel.reset(new flowsentinel::intel::ThreatIntelLoader(
+            cfg.threat_intel,
+            [&controller](flowsentinel::core::IpV4Addr ip) { controller->try_block(ip); }));
+        threat_intel->start();
+    }
+
+    // Opt-in DNS-based whitelist resolver (DD-042). A security footgun, so
+    // it only runs when hostnames are configured.
+    std::unique_ptr<flowsentinel::action::DnsWhitelistResolver> dns_whitelist;
+    if (controller && !cfg.mitigation.whitelist_dns.empty()) {
+        dns_whitelist.reset(new flowsentinel::action::DnsWhitelistResolver(
+            cfg.mitigation.whitelist_dns, cfg.mitigation.whitelist_dns_refresh_seconds,
+            *controller));
+        dns_whitelist->start();
+    }
+
+    // Periodic ban-state flush: persist the active ban set every few
+    // seconds so a crash loses at most a few seconds of bans (DD-037).
+    // Only runs when a state_file is configured; clean shutdown does a
+    // final flush below.
+    std::atomic<bool> ban_flusher_stop(false);
+    std::thread ban_flusher;
+    if (controller && !cfg.mitigation.state_file.empty()) {
+        ban_flusher = std::thread([&controller, &ban_flusher_stop]() {
+            while (!ban_flusher_stop.load(std::memory_order_relaxed)) {
+                for (int k = 0; k < 50 && !ban_flusher_stop.load(std::memory_order_relaxed); ++k) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+                if (ban_flusher_stop.load(std::memory_order_relaxed)) {
+                    break;
+                }
+                controller->flush_ban_state();
+            }
+        });
+    }
+
     flowsentinel::log::info("entering capture loop ({} worker thread(s))", worker_count);
     int exit_code = 0;
     try {
@@ -637,6 +691,13 @@ int main(int argc, char* argv[]) {
 
     g_pool.store(nullptr, std::memory_order_relaxed);
     g_threshold_manager.store(nullptr, std::memory_order_relaxed);
+    ban_flusher_stop.store(true, std::memory_order_relaxed);
+    if (ban_flusher.joinable()) {
+        ban_flusher.join();
+    }
+    if (controller && !cfg.mitigation.state_file.empty()) {
+        controller->flush_ban_state();  // final persist of the active ban set
+    }
     if (exporter) {
         exporter->stop();
     }
@@ -649,6 +710,15 @@ int main(int argc, char* argv[]) {
     }
     if (rest) {
         rest->stop();
+    }
+    if (dns_whitelist) {
+        dns_whitelist->stop();
+    }
+    if (threat_intel) {
+        threat_intel->stop();
+    }
+    if (webhook_notifier) {
+        webhook_notifier->stop();
     }
     forensics.stop();
     if (alert_manager) {

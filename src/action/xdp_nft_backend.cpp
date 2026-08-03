@@ -39,5 +39,14 @@ bool XdpBackend::add_element(const std::string& /*table*/, const std::string& /*
     return true;
 }
 
+bool XdpBackend::remove_element(const std::string& /*table*/, const std::string& /*set_name*/,
+                                core::IpV4Addr ip) {
+    if (!program_->is_loaded()) {
+        return false;
+    }
+    const std::uint32_t ip_be = ::htonl(ip);
+    return program_->blacklist_remove(ip_be);
+}
+
 }  // namespace action
 }  // namespace flowsentinel
